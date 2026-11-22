@@ -1,0 +1,81 @@
+from pathlib import Path
+
+import pytest
+import torch
+import torch.nn as nn
+
+from model import GazeLLE, positional_encoding_2d
+
+
+class DummyBackbone(nn.Module):
+    def __init__(self, embed_dim=768, patch_size=14):
+        super().__init__()
+        self.embed_dim = embed_dim
+        self.patch_size = patch_size
+        self.proj = nn.Conv2d(3, embed_dim, kernel_size=patch_size, stride=patch_size)
+        for p in self.parameters():
+            p.requires_grad = False
+
+    def get_out_size(self, in_size):
+        return (in_size[0] // self.patch_size, in_size[1] // self.patch_size)
+
+    def forward(self, x):
+        return self.proj(x)
+
+
+def test_trainable_param_count_and_frozen_backbone():
+    backbone = DummyBackbone(embed_dim=768)
+    model = GazeLLE(backbone)
+    backbone_trainable = sum(p.numel() for p in model.backbone.parameters() if p.requires_grad)
+    decoder_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    assert backbone_trainable == 0
+    # Official ViT-B Gaze-LLE decoder has 2,826,752 learnable parameters
+    assert decoder_trainable == 2_826_752
+
+
+def test_forward_shapes_and_probability_range():
+    model = GazeLLE(DummyBackbone(embed_dim=768)).eval()
+    images = torch.randn(2, 3, 448, 448)
+    bboxes = [[(0.1, 0.2, 0.3, 0.4)], [(0.2, 0.2, 0.4, 0.5), (0.6, 0.1, 0.8, 0.3)]]
+    with torch.no_grad():
+        heatmaps = model(images, bboxes)
+    assert len(heatmaps) == 2
+    assert heatmaps[0].shape == (1, 64, 64)
+    assert heatmaps[1].shape == (2, 64, 64)
+    for hm in heatmaps:
+        assert hm.min().item() >= 0.0
+        assert hm.max().item() <= 1.0
+
+
+def test_multiperson_matches_single_person_forward():
+    model = GazeLLE(DummyBackbone(embed_dim=768)).eval()
+    img = torch.randn(1, 3, 448, 448)
+    b1 = (0.1, 0.1, 0.3, 0.3)
+    b2 = (0.6, 0.5, 0.8, 0.7)
+    with torch.no_grad():
+        multi = model(img, [[b1, b2]])[0]
+        single_1 = model(img, [[b1]])[0][0]
+        single_2 = model(img, [[b2]])[0][0]
+    assert torch.allclose(multi[0], single_1, atol=1e-5)
+    assert torch.allclose(multi[1], single_2, atol=1e-5)
+
+
+def test_disable_head_prompt_matches_none_bbox():
+    model = GazeLLE(DummyBackbone(embed_dim=768)).eval()
+    img = torch.randn(1, 3, 448, 448)
+    with torch.no_grad():
+        out_none = model(img, [[None]])[0]
+        out_disabled = model(img, [[(0.1, 0.2, 0.4, 0.5)]], disable_head_prompt=True)[0]
+    assert torch.allclose(out_none, out_disabled, atol=1e-6)
+
+
+def test_official_vitb_checkpoint_loads_strictly_and_pos_embed_matches():
+    ckpt_path = Path("runs/ckpts/gazelle_dinov2_vitb14.pt")
+    if not ckpt_path.exists():
+        pytest.skip("Official ViT-B checkpoint not downloaded")
+    sd = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    model = GazeLLE(DummyBackbone(embed_dim=768))
+    assert set(model.decoder_state_dict().keys()) == set(sd.keys())
+    model.load_decoder_state_dict(sd, strict=True)
+    pe = positional_encoding_2d(256, 32, 32)
+    assert torch.allclose(pe, sd["pos_embed"], atol=1e-5)
