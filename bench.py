@@ -42,14 +42,16 @@ def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
     torch.cuda.synchronize(device)
     elapsed = time.perf_counter() - t0
 
-    peak_gb = torch.cuda.max_memory_allocated(device) / (1024**3)
+    peak_alloc_gb = torch.cuda.max_memory_allocated(device) / (1024**3)
+    peak_res_gb = torch.cuda.max_memory_reserved(device) / (1024**3)
     img_per_sec = (batch_size * steps) / elapsed
     min_per_epoch = (122_000 / img_per_sec) / 60.0
     hours_15ep = (min_per_epoch * 15) / 60.0
     return {
         "batch_size": batch_size,
         "precision": "bf16" if amp_dtype == torch.bfloat16 else ("fp16" if amp_dtype == torch.float16 else "fp32"),
-        "peak_vram_gb": peak_gb,
+        "peak_alloc_gb": peak_alloc_gb,
+        "peak_res_gb": peak_res_gb,
         "img_per_sec": img_per_sec,
         "min_per_epoch": min_per_epoch,
         "hours_15ep": hours_15ep,
@@ -59,7 +61,7 @@ def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone", default="dinov2_vitb14")
-    ap.add_argument("--batch-sizes", type=int, nargs="+", default=[16, 20, 30])
+    ap.add_argument("--batch-sizes", type=int, nargs="+", default=[8, 12, 15, 20, 30])
     args = ap.parse_args()
 
     if not torch.cuda.is_available():
@@ -68,22 +70,24 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     device = torch.device("cuda")
-    print(f"GPU: {torch.cuda.get_device_name(device)}")
+    print(f"GPU: {torch.cuda.get_device_name(device)}", flush=True)
     model, _ = build_gazelle(args.backbone)
     model.to(device)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
-    print(f"Backbone: {args.backbone} | Total params: {total:,} | Trainable: {trainable:,}\n")
+    print(f"Backbone: {args.backbone} | Total params: {total:,} | Trainable: {trainable:,}\n", flush=True)
 
     configs = [(bs, torch.bfloat16) for bs in args.batch_sizes] + [(args.batch_sizes[0], None)]
-    print(f"{'prec':<6} {'bs':>4} {'vram_gb':>8} {'img/s':>8} {'min/ep':>8} {'15ep_h':>8}")
-    print("-" * 48)
+    print(f"{'prec':<6} {'bs':>4} {'alloc_gb':>8} {'res_gb':>8} {'img/s':>8} {'min/ep':>8} {'15ep_h':>8}", flush=True)
+    print("-" * 58, flush=True)
     for bs, dtype in configs:
         r = benchmark_config(model, bs, dtype)
-        flag = "  <-- NEAR 8GB LIMIT" if r["peak_vram_gb"] > 6.5 else ""
+        flag = "  <-- NEAR 8GB LIMIT" if r["peak_res_gb"] > 6.0 else ""
         print(
-            f"{r['precision']:<6} {r['batch_size']:>4d} {r['peak_vram_gb']:>8.2f} "
-            f"{r['img_per_sec']:>8.1f} {r['min_per_epoch']:>8.1f} {r['hours_15ep']:>8.2f}{flag}"
+            f"{r['precision']:<6} {r['batch_size']:>4d} {r['peak_alloc_gb']:>8.2f} "
+            f"{r['peak_res_gb']:>8.2f} {r['img_per_sec']:>8.1f} "
+            f"{r['min_per_epoch']:>8.1f} {r['hours_15ep']:>8.2f}{flag}",
+            flush=True,
         )
 
 
