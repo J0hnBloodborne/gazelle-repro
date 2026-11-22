@@ -1,0 +1,116 @@
+import json
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import Dataset
+
+from model import GazeLLE
+from train import atomic_save, load_resume_checkpoint, train_one_epoch
+
+
+class TinyBackbone(nn.Module):
+    def __init__(self, embed_dim=32, patch_size=14):
+        super().__init__()
+        self.embed_dim = embed_dim
+        self.patch_size = patch_size
+        self.proj = nn.Conv2d(3, embed_dim, kernel_size=patch_size, stride=patch_size)
+        for p in self.parameters():
+            p.requires_grad = False
+
+    def get_out_size(self, in_size):
+        return (in_size[0] // self.patch_size, in_size[1] // self.patch_size)
+
+    def forward(self, x):
+        return self.proj(x)
+
+
+class SyntheticTrainDataset(Dataset):
+    def __init__(self, n=6):
+        self.n = n
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, idx):
+        img = torch.randn(3, 56, 56)
+        bbox = [0.2, 0.2, 0.5, 0.5]
+        gx, gy = [0.7], [0.7]
+        hm = torch.zeros(8, 8)
+        hm[5, 5] = 1.0
+        return img, bbox, gx, gy, torch.tensor(1), 56, 56, hm
+
+
+def test_atomic_save_and_resume_roundtrip(tmp_path: Path):
+    model = GazeLLE(TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8))
+    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-3)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=15, eta_min=1e-7)
+
+    ckpt_path = tmp_path / "last.pt"
+    state = {
+        "decoder": model.decoder_state_dict(),
+        "optimizer": opt.state_dict(),
+        "scheduler": sched.state_dict(),
+        "epoch": 3,
+        "global_step": 120,
+        "best_min_l2": 0.052,
+        "elapsed_sec": 900.5,
+    }
+    atomic_save(state, ckpt_path)
+    assert ckpt_path.exists()
+    assert not (tmp_path / "last.pt.tmp").exists()
+
+    model2 = GazeLLE(TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8))
+    opt2 = torch.optim.Adam([p for p in model2.parameters() if p.requires_grad], lr=1e-3)
+    sched2 = torch.optim.lr_scheduler.CosineAnnealingLR(opt2, T_max=15, eta_min=1e-7)
+    meta = load_resume_checkpoint(ckpt_path, model2, opt2, sched2, device=torch.device("cpu"))
+    assert meta["start_epoch"] == 4
+    assert meta["global_step"] == 120
+    assert meta["best_min_l2"] == 0.052
+    assert meta["elapsed_sec"] == 900.5
+    for k, v in model.decoder_state_dict().items():
+        assert torch.equal(v, model2.decoder_state_dict()[k])
+
+
+def test_train_one_epoch_updates_decoder_only_and_logs(tmp_path: Path):
+    torch.manual_seed(0)
+    backbone = TinyBackbone()
+    backbone_before = backbone.proj.weight.detach().clone()
+    model = GazeLLE(backbone, dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8))
+    decoder_before = model.linear.weight.detach().clone()
+
+    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=5, eta_min=1e-7)
+    dl = torch.utils.data.DataLoader(
+        SyntheticTrainDataset(n=6), batch_size=2, shuffle=False, collate_fn=_collate
+    )
+    log_path = tmp_path / "log.jsonl"
+
+    avg_loss, steps = train_one_epoch(
+        model=model,
+        loader=dl,
+        optimizer=opt,
+        scheduler=sched,
+        device=torch.device("cpu"),
+        amp_dtype=None,
+        grad_accum=2,
+        epoch=0,
+        global_step=0,
+        log_path=log_path,
+        save_fn=lambda _step: None,
+        log_every=1,
+        max_steps=2,
+    )
+
+    assert steps == 2
+    assert avg_loss > 0.0 and torch.isfinite(torch.tensor(avg_loss))
+    assert torch.equal(backbone.proj.weight, backbone_before)
+    assert not torch.equal(model.linear.weight, decoder_before)
+    lines = [json.loads(line) for line in log_path.read_text().splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["event"] == "train"
+
+
+def _collate(batch):
+    cols = list(zip(*batch))
+    return tuple(torch.stack(c) if isinstance(c[0], torch.Tensor) else list(c) for c in cols)
