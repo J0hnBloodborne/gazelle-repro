@@ -1,6 +1,5 @@
 torch
 torchvision
-timm
 scikit-learn
 Pillow
 matplotlib

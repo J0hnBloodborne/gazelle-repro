@@ -1,6 +1,7 @@
 import math
-import torch
+
 import pytest
+import torch
 
 from metrics import gazefollow_auc, gazefollow_l2
 

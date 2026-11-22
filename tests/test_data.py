@@ -99,14 +99,14 @@ def test_preprocess_and_datasets_roundtrip(tmp_path: Path):
     identity = lambda im: torch.zeros(3, 16, 16)
     train_ds = GazeFollowTrainDataset(tmp_path, transform=identity, augment=False)
     assert len(train_ds) == 1
-    img_t, bbox_n, gx_n, gy_n, inout, h, w, hm = train_ds[0]
+    img_t, bbox_n, _gx_n, _gy_n, _inout, h, w, hm = train_ds[0]
     assert img_t.shape == (3, 16, 16)
     assert bbox_n == pytest.approx([0.1, 0.2, 0.3, 0.4])
     assert hm.shape == (64, 64)
 
     test_ds = GazeFollowTestDataset(tmp_path, transform=identity)
     assert len(test_ds) == 1
-    img_t, bboxes, gxs, gys, h, w = test_ds[0]
+    img_t, bboxes, gxs, _gys, h, w = test_ds[0]
     assert len(bboxes) == 1
     assert gxs == [[0.7, 0.8]]
     assert (h, w) == (100, 200)

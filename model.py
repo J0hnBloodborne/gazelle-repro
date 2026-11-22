@@ -2,9 +2,9 @@
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
-import torchvision.transforms as transforms
+from torch import nn
+from torchvision import transforms
 
 
 def positional_encoding_2d(d_model, height, width):

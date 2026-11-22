@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import torch
-import torch.nn as nn
+from torch import nn
 
 from model import GazeLLE, positional_encoding_2d
 

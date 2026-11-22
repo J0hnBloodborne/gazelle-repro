@@ -1,6 +1,5 @@
 """GazeFollow evaluation metrics: AUC, Avg L2, and Min L2."""
 import numpy as np
-import torch
 import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
 
