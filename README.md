@@ -44,6 +44,17 @@ python data.py --data-dir runs/data/gazefollow
 
 The frozen DINOv2 backbones (`dinov2_vitb14`, `dinov2_vitl14`) download automatically from PyTorch Hub on first use.
 
+## Gate 1 verified results (GazeFollow test, 4,782 heads)
+
+Official `fkryan/gazelle` decoder checkpoints loaded into our from-scratch `model.py` (`bf16`):
+
+| Model | Source | AUC | Avg L2 | Min L2 | Trainable params |
+|---|---|---:|---:|---:|---:|
+| `dinov2_vitb14` | Published | 0.956 | 0.104 | 0.045 | ~2.83M |
+| `dinov2_vitb14` | Ours (Gate 1) | 0.9561 | 0.1040 | 0.0454 | 2,826,752 (3.16%) |
+| `dinov2_vitl14` | Published | 0.958 | 0.099 | 0.041 | ~2.89M |
+| `dinov2_vitl14` | Ours (Gate 1) | 0.9584 | 0.0987 | 0.0413 | 2,892,288 (0.94%) |
+
 ## Verification and benchmark
 
 Check RTX 3070 VRAM and throughput:
