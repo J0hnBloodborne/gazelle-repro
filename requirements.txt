@@ -1,0 +1,10 @@
+torch
+torchvision
+timm
+scikit-learn
+Pillow
+matplotlib
+tqdm
+pytest
+ruff
+facenet-pytorch
