@@ -25,12 +25,25 @@ def atomic_save(obj, path):
     os.replace(tmp, path)
 
 
-def load_resume_checkpoint(ckpt_path, model, optimizer, scheduler, device):
-    """Restore model, optimizer, scheduler, and counters from last.pt."""
+def resolve_precision(precision, device):
+    """Map CLI precision flag to (amp_dtype, use_grad_scaler)."""
+    if device.type != "cuda" or precision == "fp32":
+        return None, False
+    if precision == "bf16":
+        return torch.bfloat16, False
+    if precision == "fp16":
+        return torch.float16, True
+    raise ValueError(f"Unsupported precision: {precision}")
+
+
+def load_resume_checkpoint(ckpt_path, model, optimizer, scheduler, device, scaler=None):
+    """Restore model, optimizer, scheduler, optional scaler, and counters from last.pt."""
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model.load_decoder_state_dict(ckpt["decoder"], strict=True)
     optimizer.load_state_dict(ckpt["optimizer"])
     scheduler.load_state_dict(ckpt["scheduler"])
+    if scaler is not None and "scaler" in ckpt:
+        scaler.load_state_dict(ckpt["scaler"])
     return {
         "start_epoch": int(ckpt["epoch"]) + 1,
         "global_step": int(ckpt.get("global_step", 0)),
@@ -58,11 +71,15 @@ def train_one_epoch(
     global_step,
     log_path,
     save_fn,
+    scaler=None,
     log_every=50,
     save_every_sec=600,
     max_steps=0,
+    deadline=None,
 ):
     """Run one epoch with gradient accumulation, AMP forward, fp32 BCE loss, and periodic saves."""
+    if scaler is None:
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
     model.train()
     optimizer.zero_grad(set_to_none=True)
     total_loss = 0.0
@@ -71,6 +88,7 @@ def train_one_epoch(
     last_save = time.monotonic()
     t_window = time.monotonic()
     imgs_window = 0
+    loss_val = 0.0
 
     for batch in loader:
         imgs, bboxes, _gx, _gy, _inout, _h, _w, heatmaps = batch
@@ -85,7 +103,7 @@ def train_one_epoch(
             preds = torch.stack(model(imgs_dev, per_img_boxes)).squeeze(1)
 
         loss = F.binary_cross_entropy(preds.float().clamp(1e-7, 1.0 - 1e-7), targets.float())
-        (loss / grad_accum).backward()
+        scaler.scale(loss / grad_accum).backward()
 
         loss_val = float(loss.item())
         total_loss += loss_val
@@ -94,7 +112,8 @@ def train_one_epoch(
         imgs_window += imgs.shape[0]
 
         if accum_count == grad_accum:
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             optimizer.zero_grad(set_to_none=True)
             accum_count = 0
             global_step += 1
@@ -121,6 +140,10 @@ def train_one_epoch(
                 t_window = time.monotonic()
                 imgs_window = 0
 
+            if deadline is not None and time.monotonic() >= deadline:
+                save_fn(global_step)
+                return total_loss / max(micro_count, 1), global_step, True
+
             if time.monotonic() - last_save >= save_every_sec:
                 save_fn(global_step)
                 last_save = time.monotonic()
@@ -129,11 +152,13 @@ def train_one_epoch(
                 break
 
     if accum_count > 0:
+        scaler.unscale_(optimizer)
         scale = grad_accum / float(accum_count)
         for p in model.parameters():
             if p.grad is not None:
                 p.grad.mul_(scale)
-        optimizer.step()
+        scaler.step(optimizer)
+        scaler.update()
         optimizer.zero_grad(set_to_none=True)
         global_step += 1
         if global_step % log_every == 0:
@@ -155,7 +180,7 @@ def train_one_epoch(
 
     scheduler.step()
     avg_loss = total_loss / max(micro_count, 1)
-    return avg_loss, global_step
+    return avg_loss, global_step, False
 
 
 def set_seed(seed):
@@ -177,19 +202,21 @@ def main():
     ap.add_argument("--eff-batch-size", type=int, default=60)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--num-workers", type=int, default=4)
-    ap.add_argument("--precision", choices=["bf16", "fp32"], default="bf16")
+    ap.add_argument("--precision", choices=["bf16", "fp16", "fp32"], default="bf16")
     ap.add_argument("--num-layers", type=int, default=3)
     ap.add_argument("--no-head-prompt", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--save-every-sec", type=int, default=600)
+    ap.add_argument("--max-minutes", type=float, default=0.0)
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--skip-eval", action="store_true")
     args = ap.parse_args()
 
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_dtype = torch.bfloat16 if (args.precision == "bf16" and device.type == "cuda") else None
+    amp_dtype, use_scaler = resolve_precision(args.precision, device)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
@@ -244,7 +271,7 @@ def main():
     best_min_l2 = 1.0
     elapsed_prev = 0.0
     if last_ckpt.exists():
-        meta = load_resume_checkpoint(last_ckpt, model, optimizer, scheduler, device)
+        meta = load_resume_checkpoint(last_ckpt, model, optimizer, scheduler, device, scaler=scaler)
         start_epoch = meta["start_epoch"]
         global_step = meta["global_step"]
         best_min_l2 = meta["best_min_l2"]
@@ -253,6 +280,7 @@ def main():
 
     (exp_dir / "config.json").write_text(json.dumps({**vars(args), "data_dir": str(args.data_dir), "out_dir": str(args.out_dir), **counts}, indent=2))
     session_start = time.monotonic()
+    deadline = (session_start + args.max_minutes * 60.0) if args.max_minutes > 0 else None
 
     def save_state(step, completed_epoch, best_l2):
         atomic_save(
@@ -260,6 +288,7 @@ def main():
                 "decoder": model.decoder_state_dict(),
                 "optimizer": optimizer.state_dict(),
                 "scheduler": scheduler.state_dict(),
+                "scaler": scaler.state_dict(),
                 "epoch": completed_epoch,
                 "global_step": step,
                 "best_min_l2": best_l2,
@@ -269,13 +298,14 @@ def main():
         )
 
     for epoch in range(start_epoch, args.epochs):
-        avg_loss, global_step = train_one_epoch(
+        avg_loss, global_step, hit_deadline = train_one_epoch(
             model=model,
             loader=train_loader,
             optimizer=optimizer,
             scheduler=scheduler,
             device=device,
             amp_dtype=amp_dtype,
+            scaler=scaler,
             grad_accum=grad_accum,
             epoch=epoch,
             global_step=global_step,
@@ -284,7 +314,11 @@ def main():
             log_every=args.log_every,
             save_every_sec=args.save_every_sec,
             max_steps=args.max_steps,
+            deadline=deadline,
         )
+        if hit_deadline:
+            print(f"Reached --max-minutes {args.max_minutes}; saved {last_ckpt} and stopping cleanly.", flush=True)
+            break
 
         elapsed_total = elapsed_prev + (time.monotonic() - session_start)
         eval_metrics = {}

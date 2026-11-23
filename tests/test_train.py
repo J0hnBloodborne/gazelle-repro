@@ -6,7 +6,12 @@ from torch import nn
 from torch.utils.data import Dataset
 
 from model import GazeLLE
-from train import atomic_save, load_resume_checkpoint, train_one_epoch
+from train import (
+    atomic_save,
+    load_resume_checkpoint,
+    resolve_precision,
+    train_one_epoch,
+)
 
 
 class TinyBackbone(nn.Module):
@@ -86,7 +91,7 @@ def test_train_one_epoch_updates_decoder_only_and_logs(tmp_path: Path):
     )
     log_path = tmp_path / "log.jsonl"
 
-    avg_loss, steps = train_one_epoch(
+    avg_loss, steps, hit_deadline = train_one_epoch(
         model=model,
         loader=dl,
         optimizer=opt,
@@ -102,6 +107,7 @@ def test_train_one_epoch_updates_decoder_only_and_logs(tmp_path: Path):
         max_steps=2,
     )
 
+    assert hit_deadline is False
     assert steps == 2
     assert avg_loss > 0.0 and torch.isfinite(torch.tensor(avg_loss))
     assert torch.equal(backbone.proj.weight, backbone_before)
@@ -109,6 +115,45 @@ def test_train_one_epoch_updates_decoder_only_and_logs(tmp_path: Path):
     lines = [json.loads(line) for line in log_path.read_text().splitlines()]
     assert len(lines) == 2
     assert lines[0]["event"] == "train"
+
+
+def test_resolve_precision_supports_bf16_fp16_fp32():
+    cuda = torch.device("cuda")
+    cpu = torch.device("cpu")
+    assert resolve_precision("bf16", cuda) == (torch.bfloat16, False)
+    assert resolve_precision("fp16", cuda) == (torch.float16, True)
+    assert resolve_precision("fp32", cuda) == (None, False)
+    assert resolve_precision("fp16", cpu) == (None, False)
+
+
+def test_train_one_epoch_stops_cleanly_at_deadline(tmp_path: Path):
+    torch.manual_seed(0)
+    model = GazeLLE(TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8))
+    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=5, eta_min=1e-7)
+    dl = torch.utils.data.DataLoader(
+        SyntheticTrainDataset(n=8), batch_size=2, shuffle=False, collate_fn=_collate
+    )
+    saved = []
+    _avg_loss, steps, hit_deadline = train_one_epoch(
+        model=model,
+        loader=dl,
+        optimizer=opt,
+        scheduler=sched,
+        device=torch.device("cpu"),
+        amp_dtype=None,
+        scaler=torch.amp.GradScaler("cuda", enabled=False),
+        grad_accum=1,
+        epoch=0,
+        global_step=0,
+        log_path=tmp_path / "log.jsonl",
+        save_fn=lambda s: saved.append(s),
+        log_every=1,
+        deadline=0.0,
+    )
+    assert hit_deadline is True
+    assert steps == 1
+    assert saved == [1]
 
 
 def _collate(batch):

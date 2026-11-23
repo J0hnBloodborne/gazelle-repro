@@ -11,6 +11,7 @@ from model import build_gazelle
 def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
     device = next(model.parameters()).device
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-3)
+    scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
     loss_fn = nn.BCELoss()
 
     images = torch.randn(batch_size, 3, 448, 448, device=device)
@@ -29,8 +30,9 @@ def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
         else:
             preds = torch.stack(model(images, bboxes)).squeeze(1)
         loss = loss_fn(preds.float().clamp(1e-7, 1.0 - 1e-7), targets)
-        loss.backward()
-        optimizer.step()
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
 
     for _ in range(warmup):
         run_step()
@@ -61,6 +63,7 @@ def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone", default="dinov2_vitb14")
+    ap.add_argument("--precision", choices=["bf16", "fp16"], default="bf16")
     ap.add_argument("--batch-sizes", type=int, nargs="+", default=[8, 12, 15, 20, 30])
     args = ap.parse_args()
 
@@ -77,7 +80,8 @@ def main():
     total = sum(p.numel() for p in model.parameters())
     print(f"Backbone: {args.backbone} | Total params: {total:,} | Trainable: {trainable:,}\n", flush=True)
 
-    configs = [(bs, torch.bfloat16) for bs in args.batch_sizes] + [(args.batch_sizes[0], None)]
+    amp_dtype = torch.bfloat16 if args.precision == "bf16" else torch.float16
+    configs = [(bs, amp_dtype) for bs in args.batch_sizes] + [(args.batch_sizes[0], None)]
     print(f"{'prec':<6} {'bs':>4} {'alloc_gb':>8} {'res_gb':>8} {'img/s':>8} {'min/ep':>8} {'15ep_h':>8}", flush=True)
     print("-" * 58, flush=True)
     for bs, dtype in configs:

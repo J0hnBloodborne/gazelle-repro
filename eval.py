@@ -158,7 +158,7 @@ def main():
     ap.add_argument("--data-dir", type=Path, default=Path("runs/data/gazefollow"))
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--num-workers", type=int, default=2)
-    ap.add_argument("--precision", choices=["bf16", "fp32"], default="bf16")
+    ap.add_argument("--precision", choices=["bf16", "fp16", "fp32"], default="bf16")
     ap.add_argument("--num-layers", type=int, default=3)
     ap.add_argument("--no-head-prompt", action="store_true")
     ap.add_argument("--bbox-jitter", type=float, default=0.0)
@@ -169,7 +169,8 @@ def main():
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_dtype = torch.bfloat16 if (args.precision == "bf16" and device.type == "cuda") else None
+    amp_map = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": None}
+    amp_dtype = amp_map[args.precision] if device.type == "cuda" else None
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
 
