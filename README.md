@@ -9,7 +9,8 @@ From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large
 | `metrics.py` | GazeFollow ROC AUC, Avg L2, and Min L2 |
 | `bench.py` | Measure GPU VRAM and training throughput across batch sizes and precisions |
 | `eval.py` | Evaluate checkpoints on GazeFollow, audit parameter counts, multi-person latency scaling, prompt drop, and bbox perturbation |
-| `train.py` | Resumable `bf16` AMP training with gradient accumulation, atomic checkpoints, and JSONL logs |
+| `train.py` | Resumable `bf16`/`fp16` AMP training with gradient accumulation, atomic checkpoints, `--max-minutes`, and JSONL logs |
+| `kaggle_run.py` | Parallel dual-T4 launcher for Kaggle (`CUDA_VISIBLE_DEVICES=0` and `1`), cache warmup, and checkpoint restore |
 | `demo.py` | Multi-person gaze heatmap and vector visualization on custom images |
 | `tests/` | Unit tests for metrics, data pipeline, model architecture, official checkpoint compatibility, evaluation, training resume, and demo rendering |
 
@@ -85,6 +86,24 @@ Run the no-head-prompt ablation:
 ```bash
 python train.py --exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16 --no-head-prompt
 ```
+
+## Kaggle T4 x2 (CLI)
+
+Tesla T4 GPUs do not support native `bf16`. Use `--precision fp16` (enables `GradScaler`) and `--max-minutes 680` to stop and save `last.pt` before Kaggle's 12-hour limit.
+
+In `kernel-metadata.json`, set `"enable_gpu": true`, `"enable_internet": true`, and `"machine_shape": "NvidiaTeslaT4"` (without `machine_shape`, Kaggle defaults to a single P100).
+
+Run two `ViT-B/14` ablations side-by-side on one `T4 x2` session:
+
+```bash
+python kaggle_run.py \
+  --data-dir /kaggle/working/data/gazefollow \
+  --out-dir /kaggle/working/runs/train \
+  --gpu0 "--exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision fp16 --num-workers 2 --no-head-prompt --max-minutes 680" \
+  --gpu1 "--exp vitb_1layer --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision fp16 --num-workers 2 --num-layers 1 --max-minutes 680"
+```
+
+Attach the previous kernel output as an input on chained sessions so `kaggle_run.py` restores `last.pt` automatically.
 
 ## Diagnostics and demo
 
