@@ -1,17 +1,20 @@
-"""Measure RTX 3070 VRAM and training throughput for Gaze-LLE before long runs."""
+"""Measure GPU VRAM and training throughput for Gaze-LLE across batch sizes."""
+
 import argparse
 import time
 
 import torch
 from torch import nn
 
-from model import build_gazelle
+from gazelle.checkpoint import resolve_precision
+from gazelle.engine import param_counts
+from gazelle.model import build_gazelle
 
 
-def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
+def benchmark_config(model, batch_size, amp_dtype, use_scaler, steps=12, warmup=3):
     device = next(model.parameters()).device
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-3)
-    scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     loss_fn = nn.BCELoss()
 
     images = torch.randn(batch_size, 3, 448, 448, device=device)
@@ -49,9 +52,10 @@ def benchmark_config(model, batch_size, amp_dtype, steps=12, warmup=3):
     img_per_sec = (batch_size * steps) / elapsed
     min_per_epoch = (122_000 / img_per_sec) / 60.0
     hours_15ep = (min_per_epoch * 15) / 60.0
+    label = "bf16" if amp_dtype == torch.bfloat16 else ("fp16" if amp_dtype == torch.float16 else "fp32")
     return {
         "batch_size": batch_size,
-        "precision": "bf16" if amp_dtype == torch.bfloat16 else ("fp16" if amp_dtype == torch.float16 else "fp32"),
+        "precision": label,
         "peak_alloc_gb": peak_alloc_gb,
         "peak_res_gb": peak_res_gb,
         "img_per_sec": img_per_sec,
@@ -76,16 +80,21 @@ def main():
     print(f"GPU: {torch.cuda.get_device_name(device)}", flush=True)
     model, _ = build_gazelle(args.backbone)
     model.to(device)
-    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    total = sum(p.numel() for p in model.parameters())
-    print(f"Backbone: {args.backbone} | Total params: {total:,} | Trainable: {trainable:,}\n", flush=True)
+    counts = param_counts(model)
+    print(
+        f"Backbone: {args.backbone} | Total params: {counts['total_params']:,} | "
+        f"Trainable: {counts['trainable_params']:,}\n",
+        flush=True,
+    )
 
-    amp_dtype = torch.bfloat16 if args.precision == "bf16" else torch.float16
-    configs = [(bs, amp_dtype) for bs in args.batch_sizes] + [(args.batch_sizes[0], None)]
+    amp_dtype, use_scaler = resolve_precision(args.precision, device)
+    configs = [(bs, amp_dtype, use_scaler) for bs in args.batch_sizes] + [
+        (args.batch_sizes[0], None, False)
+    ]
     print(f"{'prec':<6} {'bs':>4} {'alloc_gb':>8} {'res_gb':>8} {'img/s':>8} {'min/ep':>8} {'15ep_h':>8}", flush=True)
     print("-" * 58, flush=True)
-    for bs, dtype in configs:
-        r = benchmark_config(model, bs, dtype)
+    for bs, dtype, scaler_on in configs:
+        r = benchmark_config(model, bs, dtype, scaler_on)
         flag = "  <-- NEAR 8GB LIMIT" if r["peak_res_gb"] > 6.0 else ""
         print(
             f"{r['precision']:<6} {r['batch_size']:>4d} {r['peak_alloc_gb']:>8.2f} "

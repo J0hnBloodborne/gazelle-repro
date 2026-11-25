@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from metrics import gazefollow_auc, gazefollow_l2
+from gazelle.metrics import gazefollow_auc, gazefollow_l2
 
 
 def test_l2_zero_when_peak_matches_single_annotation():

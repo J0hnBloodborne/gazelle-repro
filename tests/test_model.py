@@ -4,7 +4,9 @@ import pytest
 import torch
 from torch import nn
 
-from model import GazeLLE, positional_encoding_2d
+from gazelle.backbones import build_backbone
+from gazelle.checkpoint import load_decoder_weights
+from gazelle.model import GazeLLE, positional_encoding_2d
 
 
 class DummyBackbone(nn.Module):
@@ -79,3 +81,19 @@ def test_official_vitb_checkpoint_loads_strictly_and_pos_embed_matches():
     model.load_decoder_state_dict(sd, strict=True)
     pe = positional_encoding_2d(256, 32, 32)
     assert torch.allclose(pe, sd["pos_embed"], atol=1e-5)
+
+
+def test_build_backbone_rejects_unknown_name():
+    with pytest.raises(ValueError, match="Unknown backbone"):
+        build_backbone("nonexistent_backbone")
+
+
+def test_load_decoder_weights_handles_wrapped_last_ckpt(tmp_path: Path):
+    m1 = GazeLLE(DummyBackbone(embed_dim=768))
+    ckpt = tmp_path / "last.pt"
+    torch.save({"decoder": m1.decoder_state_dict(), "epoch": 1}, ckpt)
+
+    m2 = GazeLLE(DummyBackbone(embed_dim=768))
+    load_decoder_weights(m2, ckpt, strict=True)
+    for k, v in m1.decoder_state_dict().items():
+        assert torch.equal(v, m2.decoder_state_dict()[k])

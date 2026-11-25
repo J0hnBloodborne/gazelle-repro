@@ -3,7 +3,7 @@ from pathlib import Path
 import torch
 from PIL import Image
 
-from demo import render_heatmap_overlay, render_multiperson_scene
+from gazelle.demo import render_heatmap_overlay, render_multiperson_scene
 
 
 def test_render_heatmap_overlay_returns_same_size_rgb():

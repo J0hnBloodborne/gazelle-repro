@@ -1,4 +1,5 @@
 """Launch two independent Gaze-LLE training runs in parallel on Kaggle T4 x2."""
+
 import argparse
 import os
 import shlex
@@ -8,7 +9,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from model import DinoV2Backbone
+from gazelle.backbones import build_backbone
 
 
 def restore_previous_runs(restore_root, out_dir):
@@ -48,8 +49,10 @@ def main():
     ap.add_argument("--data-dir", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, default=Path("/kaggle/working/runs/train"))
     ap.add_argument("--restore-root", type=Path, default=Path("/kaggle/input"))
-    ap.add_argument("--gpu0", type=str, required=True, help="train.py args for CUDA_VISIBLE_DEVICES=0")
-    ap.add_argument("--gpu1", type=str, default="", help="Optional train.py args for CUDA_VISIBLE_DEVICES=1")
+    ap.add_argument("--gpu0", type=str, required=True, help="train args for CUDA_VISIBLE_DEVICES=0")
+    ap.add_argument(
+        "--gpu1", type=str, default="", help="Optional train args for CUDA_VISIBLE_DEVICES=1"
+    )
     args = ap.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -61,16 +64,19 @@ def main():
         args.data_dir / "test_preprocessed.json"
     ).exists():
         print(f"Preprocessing GazeFollow in {args.data_dir}...", flush=True)
-        subprocess.run([sys.executable, "data.py", "--data-dir", str(args.data_dir)], check=True)
+        subprocess.run(
+            [sys.executable, "-m", "scripts.preprocess", "--data-dir", str(args.data_dir)],
+            check=True,
+        )
 
     jobs = [(0, args.gpu0)]
     if args.gpu1.strip():
         jobs.append((1, args.gpu1))
 
-    # Warm torch.hub cache sequentially before parallel workers start.
+    # Warm backbone cache sequentially before parallel workers start.
     for name in parse_backbones([cmd for _, cmd in jobs]):
         print(f"Caching backbone {name}...", flush=True)
-        DinoV2Backbone(name)
+        build_backbone(name)
 
     procs = []
     with ExitStack() as stack:
@@ -78,7 +84,8 @@ def main():
             cmd = [
                 sys.executable,
                 "-u",
-                "train.py",
+                "-m",
+                "scripts.train",
                 "--data-dir",
                 str(args.data_dir),
                 "--out-dir",

@@ -5,13 +5,9 @@ import torch
 from torch import nn
 from torch.utils.data import Dataset
 
-from model import GazeLLE
-from train import (
-    atomic_save,
-    load_resume_checkpoint,
-    resolve_precision,
-    train_one_epoch,
-)
+from gazelle.checkpoint import atomic_save, load_resume_checkpoint, resolve_precision
+from gazelle.engine import train_one_epoch
+from gazelle.model import GazeLLE
 
 
 class TinyBackbone(nn.Module):
@@ -157,5 +153,5 @@ def test_train_one_epoch_stops_cleanly_at_deadline(tmp_path: Path):
 
 
 def _collate(batch):
-    cols = list(zip(*batch))
+    cols = list(zip(*batch, strict=True))
     return tuple(torch.stack(c) if isinstance(c[0], torch.Tensor) else list(c) for c in cols)

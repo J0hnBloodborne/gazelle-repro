@@ -7,7 +7,7 @@ import pytest
 import torch
 from PIL import Image
 
-from data import (
+from gazelle.data import (
     GazeFollowTestDataset,
     GazeFollowTrainDataset,
     get_heatmap,
@@ -96,7 +96,8 @@ def test_preprocess_and_datasets_roundtrip(tmp_path: Path):
     assert len(test_json[0]["heads"]) == 1
     assert test_json[0]["heads"][0]["gazex_norm"] == [0.7, 0.8]
 
-    identity = lambda im: torch.zeros(3, 16, 16)
+    def identity(_im):
+        return torch.zeros(3, 16, 16)
     train_ds = GazeFollowTrainDataset(tmp_path, transform=identity, augment=False)
     assert len(train_ds) == 1
     img_t, bbox_n, _gx_n, _gy_n, _inout, h, w, hm = train_ds[0]

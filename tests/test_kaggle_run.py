@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from kaggle_run import parse_backbones, restore_previous_runs
+from scripts.kaggle_run import parse_backbones, restore_previous_runs
 
 
 def test_parse_backbones_extracts_unique_names():

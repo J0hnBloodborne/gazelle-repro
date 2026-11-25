@@ -2,9 +2,9 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
-from data import collate_batch
-from eval import _perturb_bboxes, evaluate_gazefollow, param_counts
-from model import GazeLLE
+from gazelle.data import collate_batch
+from gazelle.engine import evaluate_gazefollow, param_counts, perturb_bboxes
+from gazelle.model import GazeLLE
 
 
 class TinyBackbone(nn.Module):
@@ -47,7 +47,7 @@ def test_perturb_bboxes_swap_cycles_boxes():
     import numpy as np
 
     boxes = [[(0.1, 0.1, 0.2, 0.2)], [(0.5, 0.5, 0.6, 0.6)]]
-    swapped = _perturb_bboxes(boxes, jitter=0.0, swap=True, rng=np.random.default_rng(0))
+    swapped = perturb_bboxes(boxes, jitter=0.0, swap=True, rng=np.random.default_rng(0))
     assert swapped == [[(0.5, 0.5, 0.6, 0.6)], [(0.1, 0.1, 0.2, 0.2)]]
 
 
