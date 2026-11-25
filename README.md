@@ -2,19 +2,22 @@
 
 From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders* (Ryan et al., CVPR 2025) on GazeFollow.
 
-| File | Purpose |
-|---|---|
-| `model.py` | Frozen DINOv2 wrapper, linear projection, 2D sin/cos positional encoding, head-box prompt, 3-layer Transformer decoder, `64x64` heatmap head |
-| `data.py` | GazeFollow annotation compiler, Gaussian target maps (`sigma=3`), online augmentations, and PyTorch datasets |
-| `metrics.py` | GazeFollow ROC AUC, Avg L2, and Min L2 |
-| `bench.py` | Measure GPU VRAM and training throughput across batch sizes and precisions |
-| `eval.py` | Evaluate checkpoints on GazeFollow, audit parameter counts, multi-person latency scaling, prompt drop, and bbox perturbation |
-| `train.py` | Resumable `bf16`/`fp16` AMP training with gradient accumulation, atomic checkpoints, `--max-minutes`, and JSONL logs |
-| `kaggle_run.py` | Parallel dual-T4 launcher for Kaggle (`CUDA_VISIBLE_DEVICES=0` and `1`), cache warmup, and checkpoint restore |
-| `demo.py` | Multi-person gaze heatmap and vector visualization on custom images |
-| `tests/` | Unit tests for metrics, data pipeline, model architecture, official checkpoint compatibility, evaluation, training resume, and demo rendering |
+## Repository layout
 
-All datasets, checkpoints, logs, and outputs live under `runs/` (gitignored).
+| Path | Purpose |
+|---|---|
+| `gazelle/backbones.py` | Frozen vision encoder wrappers (`DinoV2Backbone`), `BACKBONES` registry, and image transforms |
+| `gazelle/model.py` | Gaze-LLE decoder: linear projection, 2D sin/cos positional encoding, head-box prompt, 3-layer Transformer decoder, `64x64` heatmap head |
+| `gazelle/data.py` | GazeFollow annotation compiler, Gaussian target maps (`sigma=3`), online augmentations, and PyTorch datasets |
+| `gazelle/metrics.py` | GazeFollow ROC AUC, Avg L2, and Min L2 |
+| `gazelle/checkpoint.py` | Shared atomic checkpoint save/load, precision/GradScaler helper, RNG seeding, and JSONL logging |
+| `gazelle/engine.py` | Training loop, GazeFollow evaluation, multi-person latency audit, and bbox perturbation helpers |
+| `gazelle/demo.py` | MTCNN face/head detection and multi-person heatmap/gaze-vector rendering |
+| `gazelle/plotting.py` | Training curves, ablation plots, latency scaling, backbone comparison, and markdown summary table |
+| `scripts/` | Thin CLI entrypoints (`preprocess`, `bench`, `eval`, `train`, `demo`, `plot`, `kaggle_run`) |
+| `tests/` | Unit tests across all library modules and CLI helpers |
+
+All datasets, checkpoints, logs, figures, and outputs live under `runs/` (gitignored).
 
 ## Setup
 
@@ -27,8 +30,10 @@ python -m venv .venv
 .venv\Scripts\activate            # Linux: source .venv/bin/activate
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
-python -m pytest -v tests
+python -m pytest -v
 ```
+
+Run every CLI via `python -m scripts.<name>` from the repository root.
 
 ## Data and official checkpoints
 
@@ -36,18 +41,18 @@ python -m pytest -v tests
 2. Compile the JSON annotation splits:
 
 ```bash
-python data.py --data-dir runs/data/gazefollow
+python -m scripts.preprocess --data-dir runs/data/gazefollow
 ```
 
 3. Download the official decoder checkpoints for Gate 1 verification into `runs/ckpts/`:
    - `gazelle_dinov2_vitb14.pt`
    - `gazelle_dinov2_vitl14.pt`
 
-The frozen DINOv2 backbones (`dinov2_vitb14`, `dinov2_vitl14`) download automatically from PyTorch Hub on first use.
+Frozen DINOv2 backbones (`dinov2_vits14`, `dinov2_vitb14`, `dinov2_vitl14`) download automatically from PyTorch Hub on first use.
 
 ## Gate 1 verified results (GazeFollow test, 4,782 heads)
 
-Official `fkryan/gazelle` decoder checkpoints loaded into our from-scratch `model.py` (`bf16`):
+Official `fkryan/gazelle` decoder checkpoints loaded into `gazelle/model.py` (`bf16`):
 
 | Model | Source | AUC | Avg L2 | Min L2 | Trainable params |
 |---|---|---:|---:|---:|---:|
@@ -58,17 +63,17 @@ Official `fkryan/gazelle` decoder checkpoints loaded into our from-scratch `mode
 
 ## Verification and benchmark
 
-Check RTX 3070 VRAM and throughput:
+Check GPU VRAM and training throughput:
 
 ```bash
-python bench.py --backbone dinov2_vitb14
+python -m scripts.bench --backbone dinov2_vitb14
 ```
 
 Run Gate 1 evaluation on the official checkpoints:
 
 ```bash
-python eval.py --backbone dinov2_vitb14 --ckpt runs/ckpts/gazelle_dinov2_vitb14.pt --latency-audit --out runs/eval/official_vitb.json
-python eval.py --backbone dinov2_vitl14 --ckpt runs/ckpts/gazelle_dinov2_vitl14.pt --latency-audit --out runs/eval/official_vitl.json
+python -m scripts.eval --backbone dinov2_vitb14 --ckpt runs/ckpts/gazelle_dinov2_vitb14.pt --latency-audit --out runs/eval/official_vitb.json
+python -m scripts.eval --backbone dinov2_vitl14 --ckpt runs/ckpts/gazelle_dinov2_vitl14.pt --latency-audit --out runs/eval/official_vitl.json
 ```
 
 ## Training
@@ -76,15 +81,15 @@ python eval.py --backbone dinov2_vitl14 --ckpt runs/ckpts/gazelle_dinov2_vitl14.
 Train the `ViT-B/14` decoder from scratch for 15 epochs (effective batch size 60, Adam `lr=1e-3`, cosine schedule):
 
 ```bash
-python train.py --exp vitb_gazefollow --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16
+python -m scripts.train --exp vitb_gazefollow --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16
 ```
 
-Stop training at any time with Ctrl+C. `train.py` saves `runs/train/<exp>/last.pt` atomically every 10 minutes and after each epoch, and resumes automatically when you run the same command again. The best decoder checkpoint saves to `runs/train/<exp>/best.pt`.
+Stop training at any time with Ctrl+C. `scripts.train` saves `runs/train/<exp>/last.pt` atomically every 10 minutes and after each epoch, and resumes automatically when you run the same command again. The best decoder checkpoint saves to `runs/train/<exp>/best.pt`.
 
 Run the no-head-prompt ablation:
 
 ```bash
-python train.py --exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16 --no-head-prompt
+python -m scripts.train --exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16 --no-head-prompt
 ```
 
 ## Kaggle T4 x2 (CLI)
@@ -96,27 +101,33 @@ In `kernel-metadata.json`, set `"enable_gpu": true`, `"enable_internet": true`, 
 Run two `ViT-B/14` ablations side-by-side on one `T4 x2` session:
 
 ```bash
-python kaggle_run.py \
+python -m scripts.kaggle_run \
   --data-dir /kaggle/working/data/gazefollow \
   --out-dir /kaggle/working/runs/train \
   --gpu0 "--exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision fp16 --num-workers 2 --no-head-prompt --max-minutes 680" \
   --gpu1 "--exp vitb_1layer --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision fp16 --num-workers 2 --num-layers 1 --max-minutes 680"
 ```
 
-Attach the previous kernel output as an input on chained sessions so `kaggle_run.py` restores `last.pt` automatically.
+Attach the previous kernel output as an input on chained sessions so `scripts.kaggle_run` restores `last.pt` automatically.
 
-## Diagnostics and demo
+## Diagnostics, figures, and demo
 
 Zero-shot head-prompt drop and bbox perturbation checks:
 
 ```bash
-python eval.py --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --no-head-prompt --out runs/eval/vitb_prompt_drop.json
-python eval.py --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --bbox-jitter 0.25 --out runs/eval/vitb_jitter_0.25.json
-python eval.py --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --swap-bboxes --out runs/eval/vitb_swap_boxes.json
+python -m scripts.eval --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --no-head-prompt --out runs/eval/vitb_prompt_drop.json
+python -m scripts.eval --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --bbox-jitter 0.25 --out runs/eval/vitb_jitter_0.25.json
+python -m scripts.eval --backbone dinov2_vitb14 --ckpt runs/train/vitb_gazefollow/best.pt --swap-bboxes --out runs/eval/vitb_swap_boxes.json
+```
+
+Generate all report figures and the markdown summary table under `runs/figures/`:
+
+```bash
+python -m scripts.plot --train-dir runs/train --eval-dir runs/eval --out-dir runs/figures
 ```
 
 Run the multi-person custom image demo (auto face detection with MTCNN, or pass `--boxes-json` for back-facing heads):
 
 ```bash
-python demo.py --image path/to/photo.jpg --ckpt runs/train/vitb_gazefollow/best.pt --out runs/demo/photo_gaze.png
+python -m scripts.demo --image path/to/photo.jpg --ckpt runs/train/vitb_gazefollow/best.pt --out runs/demo/photo_gaze.png
 ```
