@@ -1,0 +1,18 @@
+{
+  "id": "mabashf/gazelle-session1",
+  "title": "gazelle-session1",
+  "code_file": "session1.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "mabashf/gazefollow-extended"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
