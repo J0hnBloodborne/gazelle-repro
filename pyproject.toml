@@ -16,6 +16,7 @@ dependencies = [
     "matplotlib",
     "tqdm",
     "facenet-pytorch",
+    "timm",
 ]
 
 [project.optional-dependencies]
