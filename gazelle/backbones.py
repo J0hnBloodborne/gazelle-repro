@@ -9,7 +9,7 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 
 TIMM_BACKBONE_MODELS = {
     "clip_vitb16": "vit_base_patch16_clip_224.openai",
-    "siglip_vitb16": "vit_base_patch16_siglip_224",
+    "siglip_vitb16": "vit_base_patch16_siglip_224.webli",
     "mae_vitb16": "vit_base_patch16_224.mae",
 }
 
