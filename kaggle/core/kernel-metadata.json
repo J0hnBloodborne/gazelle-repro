@@ -1,0 +1,18 @@
+{
+  "id": "<your-kaggle-username>/gazelle-core-vitb-vitl",
+  "title": "gazelle-core-vitb-vitl",
+  "code_file": "core_vitb_vitl.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "mabashf/gazefollow-extended"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
