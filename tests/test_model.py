@@ -4,9 +4,9 @@ import pytest
 import torch
 from torch import nn
 
-from gazelle.backbones import build_backbone
+from gazelle.backbones import BACKBONES, TIMM_BACKBONE_MODELS, TimmViTBackbone, build_backbone
 from gazelle.checkpoint import load_decoder_weights
-from gazelle.model import GazeLLE, positional_encoding_2d
+from gazelle.model import GazeLLE, build_gazelle, positional_encoding_2d
 
 
 class DummyBackbone(nn.Module):
@@ -97,3 +97,71 @@ def test_load_decoder_weights_handles_wrapped_last_ckpt(tmp_path: Path):
     load_decoder_weights(m2, ckpt, strict=True)
     for k, v in m1.decoder_state_dict().items():
         assert torch.equal(v, m2.decoder_state_dict()[k])
+
+
+def test_backbones_registry_includes_clip_siglip_mae():
+    expected = {
+        "dinov2_vits14",
+        "dinov2_vitb14",
+        "dinov2_vitl14",
+        "clip_vitb16",
+        "siglip_vitb16",
+        "mae_vitb16",
+    }
+    assert expected.issubset(BACKBONES.keys())
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_mean", "expected_prefix_tokens"),
+    [
+        ("clip_vitb16", (0.48145466, 0.4578275, 0.40821073), 1),
+        ("siglip_vitb16", (0.5, 0.5, 0.5), 0),
+        ("mae_vitb16", (0.485, 0.456, 0.406), 1),
+    ],
+)
+def test_timm_vit_backbones_shapes_frozen_and_gazelle_forward(
+    name, expected_mean, expected_prefix_tokens
+):
+    backbone = TimmViTBackbone(TIMM_BACKBONE_MODELS[name], pretrained=False)
+    assert backbone.embed_dim == 768
+    assert backbone.patch_size == 16
+    assert backbone.num_prefix_tokens == expected_prefix_tokens
+    assert backbone.get_out_size((448, 448)) == (28, 28)
+    assert backbone.mean == pytest.approx(expected_mean, abs=1e-5)
+
+    # Backbone remains frozen and locked in eval mode even when model.train() is called.
+    backbone.train(True)
+    assert not backbone.training
+    assert not backbone.model.training
+    assert sum(p.numel() for p in backbone.parameters() if p.requires_grad) == 0
+
+    images = torch.randn(1, 3, 448, 448)
+    feats = backbone(images)
+    assert feats.shape == (1, 768, 28, 28)
+    assert not feats.requires_grad
+
+    model = GazeLLE(backbone)
+    model.train(True)
+    assert not model.backbone.training
+    assert sum(p.numel() for p in model.backbone.parameters() if p.requires_grad) == 0
+    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == 2_826_752
+
+    model.eval()
+    with torch.no_grad():
+        heatmaps = model(images, [[(0.1, 0.2, 0.3, 0.4), (0.5, 0.5, 0.7, 0.8)]])
+    assert len(heatmaps) == 1
+    assert heatmaps[0].shape == (2, 64, 64)
+    assert heatmaps[0].min().item() >= 0.0
+    assert heatmaps[0].max().item() <= 1.0
+
+
+def test_build_gazelle_uses_backbone_transform(monkeypatch):
+    import gazelle.model as model_mod
+
+    backbone = TimmViTBackbone(TIMM_BACKBONE_MODELS["siglip_vitb16"], pretrained=False)
+    monkeypatch.setattr(model_mod, "build_backbone", lambda _name: backbone)
+    model, transform = build_gazelle("siglip_vitb16")
+    assert model.featmap_h == 28 and model.featmap_w == 28
+    norm = transform.transforms[1]
+    assert tuple(norm.mean) == pytest.approx((0.5, 0.5, 0.5))
+    assert tuple(norm.std) == pytest.approx((0.5, 0.5, 0.5))

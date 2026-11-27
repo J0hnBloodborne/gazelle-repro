@@ -7,3 +7,4 @@ tqdm
 pytest
 ruff
 facenet-pytorch
+timm

@@ -202,4 +202,9 @@ def build_gazelle(backbone_name="dinov2_vitb14", num_layers=3, use_head_prompt=T
     """Build a GazeLLE model with a frozen visual backbone and its image transform."""
     backbone = build_backbone(backbone_name)
     model = GazeLLE(backbone, num_layers=num_layers, use_head_prompt=use_head_prompt)
-    return model, get_image_transform(model.in_size)
+    transform = (
+        backbone.get_transform(model.in_size)
+        if hasattr(backbone, "get_transform")
+        else get_image_transform(model.in_size)
+    )
+    return model, transform
