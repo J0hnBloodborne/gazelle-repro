@@ -165,3 +165,52 @@ def test_build_gazelle_uses_backbone_transform(monkeypatch):
     norm = transform.transforms[1]
     assert tuple(norm.mean) == pytest.approx((0.5, 0.5, 0.5))
     assert tuple(norm.std) == pytest.approx((0.5, 0.5, 0.5))
+
+
+def test_inout_model_forward_shapes_and_trainable_params():
+    backbone = DummyBackbone(embed_dim=768)
+    model = GazeLLE(backbone, inout=True).eval()
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    # 2,826,752 base + 256 (inout_token) + 256*128 + 128 + 128*1 + 1 = 2,860,033
+    assert trainable == 2_860_033
+
+    images = torch.randn(2, 3, 448, 448)
+    bboxes = [[(0.1, 0.2, 0.3, 0.4)], [(0.2, 0.2, 0.4, 0.5), (0.6, 0.1, 0.8, 0.3)]]
+    with torch.no_grad():
+        heatmaps, inout_preds = model(images, bboxes, return_inout=True)
+        heatmaps_only = model(images, bboxes)
+    assert len(heatmaps) == 2 and len(inout_preds) == 2
+    assert heatmaps[0].shape == (1, 64, 64)
+    assert heatmaps[1].shape == (2, 64, 64)
+    assert inout_preds[0].shape == (1,)
+    assert inout_preds[1].shape == (2,)
+    for io in inout_preds:
+        assert io.min().item() >= 0.0
+        assert io.max().item() <= 1.0
+    assert torch.allclose(heatmaps[0], heatmaps_only[0], atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("ckpt_name", "embed_dim"),
+    [
+        ("gazelle_dinov2_vitb14_inout.pt", 768),
+        ("gazelle_dinov2_vitl14_inout.pt", 1024),
+    ],
+)
+def test_official_inout_checkpoints_load_strictly(ckpt_name, embed_dim):
+    ckpt_path = Path("runs/ckpts") / ckpt_name
+    if not ckpt_path.exists():
+        pytest.skip(f"Official checkpoint {ckpt_name} not downloaded")
+    sd = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    model = GazeLLE(DummyBackbone(embed_dim=embed_dim), inout=True)
+    assert set(model.decoder_state_dict().keys()) == set(sd.keys())
+    model.load_decoder_state_dict(sd, strict=True)
+
+
+def test_inout_model_initializes_from_gazefollow_checkpoint():
+    base = GazeLLE(DummyBackbone(embed_dim=768), inout=False)
+    inout_model = GazeLLE(DummyBackbone(embed_dim=768), inout=True)
+    inout_model.load_decoder_state_dict(base.decoder_state_dict(), strict=False)
+    for k, v in base.decoder_state_dict().items():
+        assert torch.equal(v, inout_model.decoder_state_dict()[k])
+    assert torch.isfinite(inout_model.inout_token.weight).all()

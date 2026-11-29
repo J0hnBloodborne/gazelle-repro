@@ -103,6 +103,7 @@ class GazeLLE(nn.Module):
         in_size=(448, 448),
         out_size=(64, 64),
         use_head_prompt=True,
+        inout=False,
     ):
         super().__init__()
         self.backbone = backbone
@@ -111,11 +112,14 @@ class GazeLLE(nn.Module):
         self.in_size = in_size
         self.out_size = out_size
         self.use_head_prompt = use_head_prompt
+        self.inout = inout
         self.featmap_h, self.featmap_w = backbone.get_out_size(in_size)
 
         self.linear = nn.Conv2d(backbone.embed_dim, dim, kernel_size=1)
         self.head_token = nn.Embedding(1, dim)
         self.register_buffer("pos_embed", positional_encoding_2d(dim, self.featmap_h, self.featmap_w))
+        if self.inout:
+            self.inout_token = nn.Embedding(1, dim)
         self.transformer = nn.Sequential(
             *[
                 TransformerBlock(dim=dim, num_heads=8, mlp_ratio=4.0, drop_path=0.1)
@@ -127,6 +131,14 @@ class GazeLLE(nn.Module):
             nn.Conv2d(dim, 1, kernel_size=1, bias=False),
             nn.Sigmoid(),
         )
+        if self.inout:
+            self.inout_head = nn.Sequential(
+                nn.Linear(dim, 128),
+                nn.ReLU(),
+                nn.Dropout(0.1),
+                nn.Linear(128, 1),
+                nn.Sigmoid(),
+            )
 
     def train(self, mode=True):
         super().train(mode)
@@ -150,8 +162,8 @@ class GazeLLE(nn.Module):
                 maps.append(head_map)
         return torch.stack(maps, dim=0).to(device=device, dtype=dtype)
 
-    def forward(self, images, bboxes, disable_head_prompt=False):
-        """Predict per-person 64x64 gaze probability heatmaps for a batch of images."""
+    def forward(self, images, bboxes, disable_head_prompt=False, return_inout=False):
+        """Predict per-person 64x64 gaze heatmaps and optional in/out-of-frame scores."""
         counts = [len(b) for b in bboxes]
         x = self.backbone(images)
         x = self.linear(x)
@@ -167,14 +179,30 @@ class GazeLLE(nn.Module):
             )
 
         x = x.flatten(2).transpose(1, 2)
+        if self.inout:
+            inout_tok = self.inout_token.weight.to(dtype=x.dtype).unsqueeze(0).expand(
+                x.shape[0], -1, -1
+            )
+            x = torch.cat([inout_tok, x], dim=1)
+
         x = self.transformer(x)
+
+        inout_preds = None
+        if self.inout:
+            inout_scores = self.inout_head(x[:, 0, :]).squeeze(-1)
+            inout_preds = torch.split(inout_scores, counts, dim=0)
+            x = x[:, 1:, :]
+
         x = x.transpose(1, 2).reshape(x.shape[0], self.dim, self.featmap_h, self.featmap_w)
         x = self.heatmap_head(x).squeeze(1)
         if tuple(x.shape[-2:]) != tuple(self.out_size):
             x = F.interpolate(
                 x.unsqueeze(1), size=self.out_size, mode="bilinear", align_corners=False
             ).squeeze(1)
-        return torch.split(x, counts, dim=0)
+        heatmaps = torch.split(x, counts, dim=0)
+        if return_inout:
+            return heatmaps, inout_preds
+        return heatmaps
 
     def decoder_state_dict(self):
         """Return only non-backbone state_dict entries (~11-12 MB)."""
@@ -198,10 +226,10 @@ class GazeLLE(nn.Module):
         self.load_state_dict(merged, strict=True)
 
 
-def build_gazelle(backbone_name="dinov2_vitb14", num_layers=3, use_head_prompt=True):
+def build_gazelle(backbone_name="dinov2_vitb14", num_layers=3, use_head_prompt=True, inout=False):
     """Build a GazeLLE model with a frozen visual backbone and its image transform."""
     backbone = build_backbone(backbone_name)
-    model = GazeLLE(backbone, num_layers=num_layers, use_head_prompt=use_head_prompt)
+    model = GazeLLE(backbone, num_layers=num_layers, use_head_prompt=use_head_prompt, inout=inout)
     transform = (
         backbone.get_transform(model.in_size)
         if hasattr(backbone, "get_transform")
