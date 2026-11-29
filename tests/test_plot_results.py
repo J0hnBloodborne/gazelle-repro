@@ -436,3 +436,27 @@ def test_head_prompt_perturbation_prefers_vitb_no_prompt_eval_json(tmp_path):
     out_dir = tmp_path / "figures"
     pr.plot_head_prompt_perturbation({}, reports, out_dir, dpi=72)
     assert (out_dir / "head_prompt_perturbation.png").exists()
+
+
+def test_head_prompt_perturbation_does_not_mix_official_and_retrained(tmp_path):
+    eval_dir = tmp_path / "eval"
+    _write_json(eval_dir / "retrained_vitb.json", _make_eval_report(auc=0.9535))
+    off_j = _make_eval_report(auc=0.9562)
+    off_j["bbox_jitter"] = 0.25
+    _write_json(eval_dir / "official_vitb_jitter_0.25.json", off_j)
+    ret_j = _make_eval_report(auc=0.9529)
+    ret_j["bbox_jitter"] = 0.25
+    _write_json(eval_dir / "retrained_vitb_jitter_0.25.json", ret_j)
+    off_drop = _make_eval_report(auc=0.9265)
+    off_drop["no_head_prompt"] = True
+    _write_json(eval_dir / "official_vitb_prompt_drop.json", off_drop)
+    ret_drop = _make_eval_report(auc=0.9110)
+    ret_drop["no_head_prompt"] = True
+    _write_json(eval_dir / "retrained_vitb_prompt_drop.json", ret_drop)
+
+    reports = pr.discover_eval_reports(eval_dir)
+    rows = pr.collect_head_prompt_perturbation({}, reports)
+    by_label = {row["label"]: row["auc"] for row in rows}
+    assert by_label["Intact ViT-B\n(w/ prompt)"] == 0.9535
+    assert by_label["Bbox Jitter\n0.25"] == 0.9529
+    assert by_label["No Head\nPrompt\n(zero-shot)"] == 0.9110

@@ -227,33 +227,51 @@ def plot_decoder_depth_ablation(
 
 
 _PROMPT_CONFIGS = [
-    ("Intact ViT-B\n(w/ prompt)", "retrained_vitb", "vitb_gazefollow"),
-    ("No Head\nPrompt\n(zero-shot)", "vitb_prompt_drop", None),
-    ("Retrained\nNo-Prompt", "vitb_no_prompt", "vitb_no_prompt"),
-    ("Bbox Jitter\n0.25", "vitb_jitter_0.25", None),
-    ("Swapped\nBoxes", "vitb_swap_boxes", None),
+    ("Intact ViT-B\n(w/ prompt)", ("retrained_vitb",), "vitb_gazefollow", True),
+    ("Bbox Jitter\n0.25", ("retrained_vitb_jitter_0.25", "vitb_jitter_0.25"), None, False),
+    ("Bbox Jitter\n0.5", ("retrained_vitb_jitter_0.5", "vitb_jitter_0.5"), None, False),
+    ("Retrained\nNo-Prompt", ("vitb_no_prompt",), "vitb_no_prompt", False),
+    (
+        "No Head\nPrompt\n(zero-shot)",
+        ("retrained_vitb_prompt_drop", "vitb_prompt_drop"),
+        None,
+        False,
+    ),
+    ("Swapped\nBoxes", ("retrained_vitb_swap_boxes", "vitb_swap_boxes"), None, False),
 ]
 
 
-def plot_head_prompt_perturbation(
+def _pick_prompt_report(
+    eval_reports: dict[str, dict],
+    stem_candidates: tuple[str, ...],
+    require_unperturbed: bool,
+) -> dict | None:
+    for cand in stem_candidates:
+        exact = eval_reports.get(cand)
+        if exact is not None and (not require_unperturbed or not _is_perturbed(exact)):
+            return exact
+        for stem, rep in eval_reports.items():
+            if require_unperturbed and _is_perturbed(rep):
+                continue
+            if cand in stem:
+                return rep
+    return None
+
+
+def collect_head_prompt_perturbation(
     runs: dict[str, list[dict]],
     eval_reports: dict[str, dict],
-    out_dir: Path,
-    dpi: int,
-) -> None:
-    """Side-by-side AUC / Avg L2 / Min L2 bar chart across prompt/perturbation conditions."""
-    labels, aucs, avg_l2s, min_l2s = [], [], [], []
-
-    for label, eval_stem_part, run_fallback in _PROMPT_CONFIGS:
+) -> list[dict]:
+    """Select consistent ViT-B head-prompt and perturbation rows without mixing checkpoints."""
+    rows: list[dict] = []
+    for label, stem_candidates, run_fallback, require_unperturbed in _PROMPT_CONFIGS:
         auc = avg_l2 = min_l2 = None
 
-        if eval_stem_part is not None:
-            for stem, rep in eval_reports.items():
-                if eval_stem_part in stem:
-                    auc = rep.get("auc")
-                    avg_l2 = rep.get("avg_l2")
-                    min_l2 = rep.get("min_l2")
-                    break
+        rep = _pick_prompt_report(eval_reports, stem_candidates, require_unperturbed)
+        if rep is not None:
+            auc = rep.get("auc")
+            avg_l2 = rep.get("avg_l2")
+            min_l2 = rep.get("min_l2")
 
         if auc is None and run_fallback and run_fallback in runs:
             best = max(runs[run_fallback], key=lambda r: r.get("auc", -1))
@@ -264,14 +282,33 @@ def plot_head_prompt_perturbation(
         if auc is None:
             continue
 
-        labels.append(label)
-        aucs.append(auc)
-        avg_l2s.append(avg_l2 if avg_l2 is not None else float("nan"))
-        min_l2s.append(min_l2 if min_l2 is not None else float("nan"))
+        rows.append(
+            {
+                "label": label,
+                "auc": auc,
+                "avg_l2": avg_l2 if avg_l2 is not None else float("nan"),
+                "min_l2": min_l2 if min_l2 is not None else float("nan"),
+            }
+        )
+    return rows
 
-    if not labels:
+
+def plot_head_prompt_perturbation(
+    runs: dict[str, list[dict]],
+    eval_reports: dict[str, dict],
+    out_dir: Path,
+    dpi: int,
+) -> None:
+    """Side-by-side AUC / Avg L2 / Min L2 bar chart across prompt/perturbation conditions."""
+    rows = collect_head_prompt_perturbation(runs, eval_reports)
+    if not rows:
         print("  [head_prompt_perturbation] no matching data found, skipping")
         return
+
+    labels = [r["label"] for r in rows]
+    aucs = [r["auc"] for r in rows]
+    avg_l2s = [r["avg_l2"] for r in rows]
+    min_l2s = [r["min_l2"] for r in rows]
 
     x = np.arange(len(labels))
     fig, axes = plt.subplots(1, 3, figsize=(13, 5))
