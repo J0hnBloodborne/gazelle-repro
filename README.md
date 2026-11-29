@@ -50,30 +50,46 @@ python -m scripts.preprocess --data-dir runs/data/gazefollow
 
 Frozen DINOv2 backbones (`dinov2_vits14`, `dinov2_vitb14`, `dinov2_vitl14`) download automatically from PyTorch Hub on first use.
 
-## Gate 1 and Gate 2 verified results (GazeFollow test, 4,782 heads)
+## Verified results (GazeFollow test, 4,782 heads)
 
-Official `fkryan/gazelle` decoder checkpoints (Gate 1) and our from-scratch 15-epoch `ViT-B/14` retrain (Gate 2, `vitb_gazefollow`, trained in `14.26h` on Kaggle T4 `fp16` with `bs=30`, `eff_bs=60`, Adam `lr=1e-3`, cosine schedule), evaluated in `bf16` on an idle RTX 3070:
+All checkpoints were evaluated locally on an idle RTX 3070 (`bf16`, `runs/eval/*.json`). Retrained models were trained from scratch for 15 epochs on Kaggle `T4 x2` (`fp16`, effective batch size 60, Adam `lr=1e-3`, cosine schedule).
 
-| Model | Source | AUC | Avg L2 | Min L2 | Trainable params | Train time |
+### Core reproduction and backbone comparison
+
+| Run | Backbone | AUC | Avg L2 | Min L2 | Trainable params | Train time |
 |---|---|---:|---:|---:|---:|---:|
-| `dinov2_vitb14` | Published | 0.956 | 0.104 | 0.045 | ~2.83M | - |
-| `dinov2_vitb14` | Official ckpt (Gate 1) | 0.9561 | 0.1040 | 0.0454 | 2,826,752 (3.16%) | - |
-| `dinov2_vitb14` | Retrained from scratch (Gate 2) | 0.9535 | 0.1128 | 0.0515 | 2,826,752 (3.16%) | 14.26h (T4 `fp16`) |
-| `dinov2_vitl14` | Published | 0.958 | 0.099 | 0.041 | ~2.89M | - |
-| `dinov2_vitl14` | Official ckpt (Gate 1) | 0.9584 | 0.0987 | 0.0413 | 2,892,288 (0.94%) | - |
+| Published ViT-B/14 | `dinov2_vitb14` | 0.956 | 0.104 | 0.045 | ~2.83M | - |
+| `official_vitb` (Gate 1) | `dinov2_vitb14` | 0.9561 | 0.1040 | 0.0454 | 2,826,752 (3.16%) | - |
+| `retrained_vitb` (Gate 2) | `dinov2_vitb14` | 0.9535 | 0.1128 | 0.0515 | 2,826,752 (3.16%) | 14.26h |
+| Published ViT-L/14 | `dinov2_vitl14` | 0.958 | 0.099 | 0.041 | ~2.89M | - |
+| `official_vitl` (Gate 1) | `dinov2_vitl14` | 0.9584 | 0.0987 | 0.0413 | 2,892,288 (0.94%) | - |
+| `retrained_vitl` (Scale-up) | `dinov2_vitl14` | 0.9565 | 0.1045 | 0.0456 | 2,892,288 (0.94%) | 30.80h |
+| `dinov2_vits14_gazefollow` | `dinov2_vits14` | 0.9492 | 0.1212 | 0.0579 | 2,728,448 (11.01%) | 10.14h |
+| `clip_vitb16_gazefollow` | `clip_vitb16` | 0.9325 | 0.1472 | 0.0812 | 2,826,752 (3.19%) | 12.27h |
+| `mae_vitb16_gazefollow` | `mae_vitb16` | 0.9314 | 0.1569 | 0.0889 | 2,826,752 (3.19%) | 10.54h |
+| `siglip_vitb16_gazefollow` | `siglip_vitb16` | 0.9309 | 0.1485 | 0.0836 | 2,826,752 (3.19%) | 12.85h |
 
-### Dedicated RTX 3070 benchmark (`dinov2_vitb14`, idle GPU)
+### Decoder depth and head-prompt ablations (`dinov2_vitb14`)
 
-Measured with `python -m scripts.bench --backbone dinov2_vitb14` (`89,407,232` total params, `2,826,752` trainable):
+| Run | Config | AUC | Avg L2 | Min L2 | Trainable params |
+|---|---|---:|---:|---:|---:|
+| `vitb_1layer` | 1 decoder layer | 0.9519 | 0.1160 | 0.0547 | 1,248,768 |
+| `vitb_2layer` | 2 decoder layers | 0.9541 | 0.1101 | 0.0501 | 2,037,760 |
+| `retrained_vitb` | 3 decoder layers | 0.9535 | 0.1128 | 0.0515 | 2,826,752 |
+| `vitb_4layer` | 4 decoder layers | 0.9495 | 0.1235 | 0.0598 | 3,615,744 |
+| `vitb_no_prompt` | 3 layers, no head prompt | 0.9342 | 0.1691 | 0.1030 | 2,826,752 |
 
-| Precision | Batch size | Peak alloc (GB) | Peak reserved (GB) | Throughput (img/s) | Est. min/epoch | Est. 15 ep (h) |
-|---|---:|---:|---:|---:|---:|---:|
-| `bf16` | 8 | 0.66 | 0.80 | 85.6 | 23.7 | 5.94 |
-| `bf16` | 12 | 0.81 | 0.96 | 91.7 | 22.2 | 5.55 |
-| `bf16` | 15 | 0.92 | 1.10 | 93.4 | 21.8 | 5.44 |
-| `bf16` | 20 | 1.09 | 1.34 | 92.3 | 22.0 | 5.51 |
-| `bf16` | 30 | 1.45 | 1.73 | 93.7 | 21.7 | 5.42 |
-| `fp32` | 8 | 0.88 | 1.06 | 36.9 | 55.0 | 13.76 |
+### Dedicated RTX 3070 benchmarks (idle GPU)
+
+Measured with `python -m scripts.bench`:
+
+| Backbone | Precision | Batch size | Peak alloc (GB) | Peak reserved (GB) | Throughput (img/s) | Est. 15 ep (h) |
+|---|---|---:|---:|---:|---:|---:|
+| `dinov2_vitb14` | `bf16` | 30 | 1.45 | 1.73 | 93.7 | 5.42 |
+| `dinov2_vitb14` | `fp32` | 8 | 0.88 | 1.06 | 36.9 | 13.76 |
+| `dinov2_vitl14` | `bf16` | 15 | 1.73 | 1.97 | 35.8 | 14.21 |
+| `dinov2_vitl14` | `bf16` | 20 | 1.91 | 2.24 | 36.8 | 13.83 |
+| `dinov2_vitl14` | `fp32` | 6 | 1.57 | 1.68 | 15.2 | 33.50 |
 
 ## Verification and benchmark
 
