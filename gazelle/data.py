@@ -1,6 +1,8 @@
-"""GazeFollow preprocessing, augmentations, target heatmaps, and PyTorch datasets."""
+"""GazeFollow, VideoAttentionTarget, ChildPlay, and GOO-Real preprocessing and datasets."""
 
+import ast
 import csv
+import io
 import json
 import random
 from collections import defaultdict
@@ -10,6 +12,13 @@ import numpy as np
 import torch
 from PIL import Image
 from torch.utils.data import Dataset
+
+CHILDPLAY_EXCLUDE_CLASSES = frozenset(
+    {"gaze_shift", "inside_occluded", "inside_uncertain", "eyes_closed"}
+)
+GOO_REF_WIDTH = 640.0
+GOO_REF_HEIGHT = 480.0
+GOO_HEAD_LABEL = 25
 
 
 def get_heatmap(gazex, gazey, height=64, width=64, sigma=3):
@@ -241,14 +250,337 @@ def preprocess_gazefollow(data_dir):
     )
 
 
-class GazeFollowTrainDataset(Dataset):
-    """Per-head GazeFollow training dataset with online spatial augmentations."""
+def smooth_track(values, window_size=11):
+    """Apply edge-padded moving-average temporal smoothing matching VideoAttentionTarget."""
+    arr = np.asarray(values, dtype=np.float64)
+    if len(arr) == 0 or window_size <= 1:
+        return arr
+    pad = window_size // 2
+    padded = np.pad(arr, (pad, pad), mode="edge")
+    return np.convolve(padded, np.ones(window_size) / float(window_size), mode="valid")
 
-    def __init__(self, data_dir, transform, in_frame_only=True, augment=True):
+
+def preprocess_vat(data_dir, window_size=11):
+    """Compile VideoAttentionTarget annotations into train/test sequence JSON files."""
+    data_dir = Path(data_dir)
+    for split in ("train", "test"):
+        split_root = data_dir / "annotations" / split
+        if not split_root.exists():
+            continue
+        sequences = []
+        max_ppl = 0
+        seq_dirs = sorted(
+            clip
+            for show in split_root.iterdir()
+            if show.is_dir()
+            for clip in show.iterdir()
+            if clip.is_dir()
+        )
+        for seq_dir in seq_dirs:
+            rel_img_dir = Path("images") / seq_dir.parent.name / seq_dir.name
+            img_dir = data_dir / rel_img_dir
+            img_files = sorted(p for p in img_dir.iterdir() if p.is_file())
+            if not img_files:
+                continue
+            with Image.open(img_files[0]) as im:
+                width, height = im.size
+
+            person_files = sorted(p for p in seq_dir.iterdir() if p.is_file())
+            max_ppl = max(max_ppl, len(person_files))
+            by_frame = defaultdict(list)
+
+            for pfile in person_files:
+                rows = []
+                with open(pfile, newline="", encoding="utf-8") as f:
+                    for row in csv.reader(f):
+                        if len(row) >= 7:
+                            rows.append(row)
+                if not rows:
+                    continue
+                xmins = smooth_track([float(r[1]) for r in rows], window_size)
+                ymins = smooth_track([float(r[2]) for r in rows], window_size)
+                xmaxs = smooth_track([float(r[3]) for r in rows], window_size)
+                ymaxs = smooth_track([float(r[4]) for r in rows], window_size)
+                for idx, r in enumerate(rows):
+                    fname = r[0].strip()
+                    gx = float(r[5])
+                    gy = float(r[6])
+                    if gx >= 0 and gy < 0:
+                        gy = 0.0
+                    elif gy >= 0 and gx < 0:
+                        gx = 0.0
+                    inout = int(gx >= 0 and gy >= 0)
+                    bbox = _clamp_bbox(
+                        xmins[idx], ymins[idx], xmaxs[idx], ymaxs[idx], width, height
+                    )
+                    by_frame[fname].append(
+                        {
+                            "bbox": bbox,
+                            "bbox_norm": [
+                                bbox[0] / float(width),
+                                bbox[1] / float(height),
+                                bbox[2] / float(width),
+                                bbox[3] / float(height),
+                            ],
+                            "gazex": [gx],
+                            "gazex_norm": [gx / float(width)],
+                            "gazey": [gy],
+                            "gazey_norm": [gy / float(height)],
+                            "inout": inout,
+                        }
+                    )
+
+            frames = [
+                {"path": (rel_img_dir / fname).as_posix(), "heads": by_frame[fname]}
+                for fname in sorted(by_frame)
+            ]
+            sequences.append(
+                {
+                    "path": rel_img_dir.as_posix(),
+                    "width": width,
+                    "height": height,
+                    "frames": frames,
+                }
+            )
+
+        out_path = data_dir / f"{split}_preprocessed.json"
+        out_path.write_text(json.dumps(sequences), encoding="utf-8")
+        n_frames = sum(len(s["frames"]) for s in sequences)
+        print(
+            f"VAT {split}: {len(sequences)} sequences, {n_frames} frames (max {max_ppl} ppl/frame)"
+        )
+
+
+def _childplay_image_rel_path(clip, frame_num):
+    video_id, interval = clip.replace("-downsample", "").rsplit("_", 1)
+    offset = int(interval.split("-")[0])
+    img_name = f"{video_id}_{offset + int(frame_num) - 1}.jpg"
+    return (Path("images") / clip / img_name).as_posix()
+
+
+def preprocess_childplay(data_dir):
+    """Compile ChildPlay CSV annotations into train/val/test preprocessed JSON files."""
+    data_dir = Path(data_dir)
+    for split in ("train", "val", "test"):
+        split_root = data_dir / "annotations" / split
+        if not split_root.exists():
+            continue
+        by_frame = defaultdict(list)
+        for csv_file in sorted(split_root.glob("*.csv")):
+            with open(csv_file, newline="", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    gaze_cls = row["gaze_class"].strip()
+                    if gaze_cls in CHILDPLAY_EXCLUDE_CLASSES:
+                        continue
+                    gx = float(row["gaze_x"])
+                    gy = float(row["gaze_y"])
+                    if gaze_cls == "inside_visible" and gx < 0:
+                        continue
+                    rel_path = _childplay_image_rel_path(row["clip"].strip(), row["frame"])
+                    if not (data_dir / rel_path).exists():
+                        continue
+                    by_frame[rel_path].append((row, gaze_cls, gx, gy))
+
+        frames = []
+        for rel_path in sorted(by_frame):
+            with Image.open(data_dir / rel_path) as im:
+                width, height = im.size
+            heads = []
+            for head_id, (row, gaze_cls, gx, gy) in enumerate(by_frame[rel_path]):
+                x0 = float(row["bbox_x"])
+                y0 = float(row["bbox_y"])
+                bw = float(row["bbox_width"])
+                bh = float(row["bbox_height"])
+                bbox = _clamp_bbox(x0, y0, x0 + bw, y0 + bh, width, height)
+                inout = int(gaze_cls == "inside_visible")
+                if inout:
+                    gx_c = max(0.0, min(gx, float(width)))
+                    gy_c = max(0.0, min(gy, float(height)))
+                    gx_n, gy_n = gx_c / float(width), gy_c / float(height)
+                else:
+                    gx_c = gy_c = gx_n = gy_n = -1.0
+                heads.append(
+                    {
+                        "bbox": bbox,
+                        "bbox_norm": [
+                            bbox[0] / float(width),
+                            bbox[1] / float(height),
+                            bbox[2] / float(width),
+                            bbox[3] / float(height),
+                        ],
+                        "gazex": [gx_c],
+                        "gazey": [gy_c],
+                        "gazex_norm": [gx_n],
+                        "gazey_norm": [gy_n],
+                        "inout": inout,
+                        "head_id": head_id,
+                    }
+                )
+            frames.append(
+                {
+                    "path": rel_path,
+                    "heads": heads,
+                    "num_heads": len(heads),
+                    "width": width,
+                    "height": height,
+                }
+            )
+        out_path = data_dir / f"{split}_preprocessed.json"
+        out_path.write_text(json.dumps(frames), encoding="utf-8")
+        print(f"ChildPlay {split}: {len(frames)} frames")
+
+
+def _parse_seq_field(val):
+    if isinstance(val, str):
+        return ast.literal_eval(val)
+    return list(val)
+
+
+def _extract_gooreal_head_box(bboxes, labels, hx, hy):
+    candidates = [
+        box
+        for box, lab in zip(bboxes, labels, strict=True)
+        if int(lab) == GOO_HEAD_LABEL and len(box) == 4
+    ]
+    if candidates:
+        for b in candidates:
+            if b[0] <= hx <= b[2] and b[1] <= hy <= b[3]:
+                return [float(v) for v in b]
+        return [float(v) for v in candidates[-1]]
+    half_w = 0.08 * GOO_REF_WIDTH
+    half_h = 0.12 * GOO_REF_HEIGHT
+    return [hx - half_w, hy - half_h, hx + half_w, hy + half_h]
+
+
+def _iter_gooreal_records(data_dir):
+    rec_json = data_dir / "gooreal_records.json"
+    if rec_json.exists():
+        for rec in json.loads(rec_json.read_text(encoding="utf-8")):
+            yield rec
+        return
+
+    parquets = sorted(data_dir.glob("*.parquet")) + sorted((data_dir / "data").glob("*.parquet"))
+    if not parquets:
+        raise FileNotFoundError(
+            f"No gooreal_records.json or *.parquet files found under {data_dir}"
+        )
+    import pyarrow.parquet as pq
+
+    img_dir = data_dir / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    global_idx = 0
+    for pq_path in parquets:
+        table = pq.read_table(pq_path)
+        for row in table.to_pylist():
+            img_name = f"{global_idx:06d}.jpg"
+            rel_path = f"images/{img_name}"
+            dst_img = data_dir / rel_path
+            if not dst_img.exists():
+                img_field = row["image"]
+                raw_bytes = img_field["bytes"] if isinstance(img_field, dict) else img_field
+                with Image.open(io.BytesIO(raw_bytes)) as im:
+                    im.convert("RGB").save(dst_img, quality=95)
+            row["path"] = rel_path
+            global_idx += 1
+            yield row
+
+
+def preprocess_gooreal(data_dir, split_filter="test"):
+    """Compile GOO-Real records/parquets into preprocessed JSON using 640x480 reference coords."""
+    data_dir = Path(data_dir)
+    frames = []
+    for row in _iter_gooreal_records(data_dir):
+        if split_filter is not None and row.get("split") != split_filter:
+            continue
+        rel_path = row["path"]
+        img_path = data_dir / rel_path
+        if not img_path.exists():
+            continue
+        width = int(row.get("width", 0))
+        height = int(row.get("height", 0))
+        if width <= 0 or height <= 0:
+            with Image.open(img_path) as im:
+                width, height = im.size
+
+        bboxes = _parse_seq_field(row["bboxes"])
+        labels = _parse_seq_field(row["labels"])
+        hx = float(row["hx"])
+        hy = float(row["hy"])
+        head_ref = _extract_gooreal_head_box(bboxes, labels, hx, hy)
+        bbox_norm = [
+            max(0.0, min(head_ref[0] / GOO_REF_WIDTH, 1.0)),
+            max(0.0, min(head_ref[1] / GOO_REF_HEIGHT, 1.0)),
+            max(0.0, min(head_ref[2] / GOO_REF_WIDTH, 1.0)),
+            max(0.0, min(head_ref[3] / GOO_REF_HEIGHT, 1.0)),
+        ]
+        bbox_px = [
+            bbox_norm[0] * width,
+            bbox_norm[1] * height,
+            bbox_norm[2] * width,
+            bbox_norm[3] * height,
+        ]
+        gx_n = max(0.0, min(float(row["gaze_cx"]) / GOO_REF_WIDTH, 1.0))
+        gy_n = max(0.0, min(float(row["gaze_cy"]) / GOO_REF_HEIGHT, 1.0))
+        frames.append(
+            {
+                "path": rel_path,
+                "width": width,
+                "height": height,
+                "num_heads": 1,
+                "heads": [
+                    {
+                        "bbox": bbox_px,
+                        "bbox_norm": bbox_norm,
+                        "gazex": [gx_n * width],
+                        "gazey": [gy_n * height],
+                        "gazex_norm": [gx_n],
+                        "gazey_norm": [gy_n],
+                        "inout": 1,
+                        "head_id": 0,
+                    }
+                ],
+            }
+        )
+
+    out_name = f"{split_filter}_preprocessed.json" if split_filter else "test_preprocessed.json"
+    (data_dir / out_name).write_text(json.dumps(frames), encoding="utf-8")
+    print(f"GOO-Real ({split_filter or 'all'}): {len(frames)} frames -> {out_name}")
+
+
+def _load_preprocessed_frames(json_path, sample_rate=1):
+    raw = json.loads(Path(json_path).read_text(encoding="utf-8"))
+    step = max(1, int(sample_rate))
+    if raw and "frames" in raw[0]:
+        frames = []
+        for seq in raw:
+            w = seq.get("width")
+            h = seq.get("height")
+            for fr in seq["frames"][::step]:
+                if "width" not in fr and w is not None:
+                    fr = {**fr, "width": w, "height": h}
+                frames.append(fr)
+        return frames
+    return raw[::step]
+
+
+class GazeTrainDataset(Dataset):
+    """Per-head training dataset supporting GazeFollow, VideoAttentionTarget, and ChildPlay."""
+
+    def __init__(
+        self,
+        data_dir,
+        transform,
+        split="train",
+        sample_rate=1,
+        in_frame_only=True,
+        augment=True,
+    ):
         self.data_dir = Path(data_dir)
         self.transform = transform
         self.augment = augment
-        self.frames = json.loads((self.data_dir / "train_preprocessed.json").read_text())
+        self.frames = _load_preprocessed_frames(
+            self.data_dir / f"{split}_preprocessed.json", sample_rate=sample_rate
+        )
         self.indices = [
             (i, j)
             for i, frame in enumerate(self.frames)
@@ -267,7 +599,7 @@ class GazeFollowTrainDataset(Dataset):
         bbox = list(head["bbox"])
         gazex = list(head["gazex"])
         gazey = list(head["gazey"])
-        inout = head["inout"]
+        inout = int(head["inout"])
 
         with Image.open(self.data_dir / frame["path"]) as im:
             img = im.convert("RGB")
@@ -286,7 +618,10 @@ class GazeFollowTrainDataset(Dataset):
         gazey_norm = [y / float(height) for y in gazey]
 
         img_tensor = self.transform(img)
-        heatmap = get_heatmap(gazex_norm[0], gazey_norm[0], 64, 64)
+        if inout == 1:
+            heatmap = get_heatmap(gazex_norm[0], gazey_norm[0], 64, 64)
+        else:
+            heatmap = torch.zeros((64, 64), dtype=torch.float32)
         return (
             img_tensor,
             bbox_norm,
@@ -296,6 +631,20 @@ class GazeFollowTrainDataset(Dataset):
             height,
             width,
             heatmap,
+        )
+
+
+class GazeFollowTrainDataset(GazeTrainDataset):
+    """Per-head GazeFollow training dataset with online spatial augmentations."""
+
+    def __init__(self, data_dir, transform, in_frame_only=True, augment=True):
+        super().__init__(
+            data_dir=data_dir,
+            transform=transform,
+            split="train",
+            sample_rate=1,
+            in_frame_only=in_frame_only,
+            augment=augment,
         )
 
 
@@ -318,6 +667,36 @@ class GazeFollowTestDataset(Dataset):
         gazex = [head["gazex_norm"] for head in frame["heads"]]
         gazey = [head["gazey_norm"] for head in frame["heads"]]
         return img, bboxes, gazex, gazey, frame["height"], frame["width"]
+
+
+class SecondaryEvalDataset(Dataset):
+    """Per-image eval dataset for VideoAttentionTarget, ChildPlay, and GOO-Real."""
+
+    def __init__(self, data_dir, transform, split="test", sample_rate=1):
+        self.data_dir = Path(data_dir)
+        self.transform = transform
+        self.frames = [
+            fr
+            for fr in _load_preprocessed_frames(
+                self.data_dir / f"{split}_preprocessed.json", sample_rate=sample_rate
+            )
+            if fr["heads"]
+        ]
+
+    def __len__(self):
+        return len(self.frames)
+
+    def __getitem__(self, idx):
+        frame = self.frames[idx]
+        with Image.open(self.data_dir / frame["path"]) as im:
+            rgb = im.convert("RGB")
+            width, height = rgb.size
+            img = self.transform(rgb)
+        bboxes = [head["bbox_norm"] for head in frame["heads"]]
+        gazex = [head["gazex_norm"] for head in frame["heads"]]
+        gazey = [head["gazey_norm"] for head in frame["heads"]]
+        inout = [int(head["inout"]) for head in frame["heads"]]
+        return img, bboxes, gazex, gazey, inout, frame.get("height", height), frame.get("width", width)
 
 
 def collate_batch(batch):
