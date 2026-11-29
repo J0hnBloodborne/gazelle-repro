@@ -219,3 +219,35 @@ def test_train_one_epoch_inout_handles_mixed_and_all_out_of_frame_batches(tmp_pa
     assert steps == 2
     assert torch.isfinite(torch.tensor(avg_loss)) and avg_loss > 0.0
     assert not torch.equal(model.inout_token.weight, inout_before)
+
+
+def test_train_one_epoch_inout_recovers_from_saturated_logits(tmp_path: Path):
+    torch.manual_seed(0)
+    model = GazeLLE(
+        TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8), inout=True
+    )
+    # Bias +25 saturates sigmoid to exact 1.0 even in fp32; logit-space BCE must still update it.
+    with torch.no_grad():
+        model.inout_head[3].bias.fill_(25.0)
+    bias_before = model.inout_head[3].bias.detach().clone()
+    opt = torch.optim.Adam(build_optimizer_param_groups(model, lr=1e-4, lr_inout=1e-2))
+    dl = torch.utils.data.DataLoader(
+        SyntheticMixedInoutDataset([0, 0, 1, 0]), batch_size=2, shuffle=False, collate_fn=_collate
+    )
+    avg_loss, _steps, _hit = train_one_epoch(
+        model=model,
+        loader=dl,
+        optimizer=opt,
+        scheduler=None,
+        device=torch.device("cpu"),
+        amp_dtype=None,
+        grad_accum=1,
+        epoch=0,
+        global_step=0,
+        log_path=tmp_path / "log.jsonl",
+        save_fn=lambda _s: None,
+        log_every=1,
+        inout_loss_lambda=1.0,
+    )
+    assert torch.isfinite(torch.tensor(avg_loss))
+    assert model.inout_head[3].bias.item() < bias_before.item()

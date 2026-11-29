@@ -214,3 +214,14 @@ def test_inout_model_initializes_from_gazefollow_checkpoint():
     for k, v in base.decoder_state_dict().items():
         assert torch.equal(v, inout_model.decoder_state_dict()[k])
     assert torch.isfinite(inout_model.inout_token.weight).all()
+
+
+def test_inout_model_return_inout_logits_matches_sigmoid_probs():
+    model = GazeLLE(DummyBackbone(embed_dim=768), inout=True).eval()
+    images = torch.randn(2, 3, 448, 448)
+    bboxes = [[(0.1, 0.2, 0.3, 0.4)], [(0.2, 0.2, 0.4, 0.5), (0.6, 0.1, 0.8, 0.3)]]
+    with torch.no_grad():
+        _, probs = model(images, bboxes, return_inout=True)
+        _, logits = model(images, bboxes, return_inout=True, return_inout_logits=True)
+    for p, logit in zip(probs, logits, strict=True):
+        assert torch.allclose(torch.sigmoid(logit), p, atol=1e-6)

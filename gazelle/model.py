@@ -162,7 +162,14 @@ class GazeLLE(nn.Module):
                 maps.append(head_map)
         return torch.stack(maps, dim=0).to(device=device, dtype=dtype)
 
-    def forward(self, images, bboxes, disable_head_prompt=False, return_inout=False):
+    def forward(
+        self,
+        images,
+        bboxes,
+        disable_head_prompt=False,
+        return_inout=False,
+        return_inout_logits=False,
+    ):
         """Predict per-person 64x64 gaze heatmaps and optional in/out-of-frame scores."""
         counts = [len(b) for b in bboxes]
         x = self.backbone(images)
@@ -189,8 +196,9 @@ class GazeLLE(nn.Module):
 
         inout_preds = None
         if self.inout:
-            inout_scores = self.inout_head(x[:, 0, :]).squeeze(-1)
-            inout_preds = torch.split(inout_scores, counts, dim=0)
+            inout_logits = self.inout_head[:-1](x[:, 0, :]).squeeze(-1)
+            inout_vals = inout_logits if return_inout_logits else self.inout_head[-1](inout_logits)
+            inout_preds = torch.split(inout_vals, counts, dim=0)
             x = x[:, 1:, :]
 
         x = x.transpose(1, 2).reshape(x.shape[0], self.dim, self.featmap_h, self.featmap_w)

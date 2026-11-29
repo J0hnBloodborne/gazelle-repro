@@ -261,11 +261,15 @@ def train_one_epoch(
             inout_dev = inout_t.to(device, non_blocking=True)
             if amp_dtype is not None and device.type == "cuda":
                 with torch.amp.autocast("cuda", dtype=amp_dtype):
-                    hm_out, io_out = model(imgs_dev, per_img_boxes, return_inout=True)
+                    hm_out, io_out = model(
+                        imgs_dev, per_img_boxes, return_inout=True, return_inout_logits=True
+                    )
             else:
-                hm_out, io_out = model(imgs_dev, per_img_boxes, return_inout=True)
+                hm_out, io_out = model(
+                    imgs_dev, per_img_boxes, return_inout=True, return_inout_logits=True
+                )
             preds = torch.stack(hm_out).squeeze(1)
-            io_preds = torch.stack(io_out).squeeze(1)
+            io_logits = torch.stack(io_out).squeeze(1)
             in_mask = inout_dev.bool()
             if in_mask.any():
                 hm_loss = F.binary_cross_entropy(
@@ -274,8 +278,8 @@ def train_one_epoch(
                 )
             else:
                 hm_loss = preds.float().sum() * 0.0
-            io_loss = F.binary_cross_entropy(
-                io_preds.float().clamp(1e-7, 1.0 - 1e-7),
+            io_loss = F.binary_cross_entropy_with_logits(
+                io_logits.float(),
                 inout_dev.float(),
             )
             loss = hm_loss + float(inout_loss_lambda) * io_loss

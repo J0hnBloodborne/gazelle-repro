@@ -60,6 +60,7 @@ def main():
     ap.add_argument("--max-minutes", type=float, default=0.0)
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--save-epoch-ckpts", action="store_true")
     args = ap.parse_args()
 
     set_seed(args.seed)
@@ -253,6 +254,8 @@ def main():
                 atomic_save(model.decoder_state_dict(), best_ckpt)
 
         save_state(global_step, completed_epoch=epoch, best_l2=best_min_l2)
+        if args.save_epoch_ckpts:
+            atomic_save(model.decoder_state_dict(), exp_dir / f"epoch_{epoch:02d}.pt")
         rec = {
             "event": "epoch",
             "epoch": epoch,
