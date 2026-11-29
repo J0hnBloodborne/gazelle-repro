@@ -47,11 +47,12 @@ def load_decoder_weights(model, ckpt_path, strict=True):
 
 
 def load_resume_checkpoint(ckpt_path, model, optimizer, scheduler, device, scaler=None):
-    """Restore model, optimizer, scheduler, optional scaler, and counters from last.pt."""
+    """Restore model, optimizer, optional scheduler, optional scaler, and counters from last.pt."""
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model.load_decoder_state_dict(ckpt["decoder"], strict=True)
     optimizer.load_state_dict(ckpt["optimizer"])
-    scheduler.load_state_dict(ckpt["scheduler"])
+    if scheduler is not None and ckpt.get("scheduler") is not None:
+        scheduler.load_state_dict(ckpt["scheduler"])
     if scaler is not None and "scaler" in ckpt:
         scaler.load_state_dict(ckpt["scaler"])
     return {

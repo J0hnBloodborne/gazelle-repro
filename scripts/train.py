@@ -1,4 +1,4 @@
-"""Resumable Gaze-LLE decoder training CLI on GazeFollow."""
+"""Resumable Gaze-LLE decoder training CLI on GazeFollow, VAT, and ChildPlay."""
 
 import argparse
 import json
@@ -11,18 +11,32 @@ from torch.utils.data import DataLoader
 from gazelle.checkpoint import (
     append_jsonl,
     atomic_save,
+    load_decoder_weights,
     load_resume_checkpoint,
     resolve_precision,
     set_seed,
 )
-from gazelle.data import GazeFollowTestDataset, GazeFollowTrainDataset, collate_batch
-from gazelle.engine import evaluate_gazefollow, param_counts, train_one_epoch
+from gazelle.data import (
+    GazeFollowTestDataset,
+    GazeFollowTrainDataset,
+    GazeTrainDataset,
+    SecondaryEvalDataset,
+    collate_batch,
+)
+from gazelle.engine import (
+    build_optimizer_param_groups,
+    evaluate_gazefollow,
+    evaluate_secondary,
+    param_counts,
+    train_one_epoch,
+)
 from gazelle.model import build_gazelle
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", default="vitb_gazefollow")
+    ap.add_argument("--dataset", choices=["gazefollow", "vat", "childplay"], default="gazefollow")
     ap.add_argument("--backbone", default="dinov2_vitb14")
     ap.add_argument("--data-dir", type=Path, default=Path("runs/data/gazefollow"))
     ap.add_argument("--out-dir", type=Path, default=Path("runs/train"))
@@ -30,6 +44,12 @@ def main():
     ap.add_argument("--batch-size", type=int, default=30)
     ap.add_argument("--eff-batch-size", type=int, default=60)
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--lr-inout", type=float, default=None)
+    ap.add_argument("--inout-loss-lambda", type=float, default=1.0)
+    ap.add_argument("--inout", action="store_true")
+    ap.add_argument("--init-ckpt", type=Path, default=None)
+    ap.add_argument("--frame-sample-every", type=int, default=0)
+    ap.add_argument("--scheduler", choices=["cosine", "none"], default="cosine")
     ap.add_argument("--num-workers", type=int, default=4)
     ap.add_argument("--precision", choices=["bf16", "fp16", "fp32"], default="bf16")
     ap.add_argument("--num-layers", type=int, default=3)
@@ -57,20 +77,44 @@ def main():
     last_ckpt = exp_dir / "last.pt"
     best_ckpt = exp_dir / "best.pt"
 
+    use_inout = args.inout or args.dataset in ("vat", "childplay")
+    sample_rate = (
+        args.frame_sample_every
+        if args.frame_sample_every > 0
+        else (6 if args.dataset == "vat" else 1)
+    )
+
     model, transform = build_gazelle(
         args.backbone,
         num_layers=args.num_layers,
         use_head_prompt=not args.no_head_prompt,
+        inout=use_inout,
     )
+    if args.init_ckpt is not None and not last_ckpt.exists():
+        load_decoder_weights(model, args.init_ckpt, strict=False)
+        print(f"Initialized decoder from {args.init_ckpt} (strict=False)")
     model.to(device)
     counts = param_counts(model)
     print(
-        f"Exp: {args.exp} | Backbone: {args.backbone} | Trainable: {counts['trainable_params']:,} "
+        f"Exp: {args.exp} | Dataset: {args.dataset} | Backbone: {args.backbone} "
+        f"| inout={use_inout} | Trainable: {counts['trainable_params']:,} "
         f"| micro_bs={args.batch_size} x accum={grad_accum} (eff={args.batch_size * grad_accum}) "
         f"| precision={args.precision}"
     )
 
-    train_ds = GazeFollowTrainDataset(args.data_dir, transform, in_frame_only=True, augment=True)
+    if args.dataset == "gazefollow":
+        train_ds = GazeFollowTrainDataset(
+            args.data_dir, transform, in_frame_only=not use_inout, augment=True
+        )
+    else:
+        train_ds = GazeTrainDataset(
+            args.data_dir,
+            transform,
+            split="train",
+            sample_rate=sample_rate,
+            in_frame_only=False,
+            augment=True,
+        )
     train_loader = DataLoader(
         train_ds,
         batch_size=args.batch_size,
@@ -82,7 +126,18 @@ def main():
     )
     eval_loader = None
     if not args.skip_eval:
-        eval_ds = GazeFollowTestDataset(args.data_dir, transform)
+        if args.dataset == "gazefollow":
+            eval_ds = GazeFollowTestDataset(args.data_dir, transform)
+        else:
+            eval_split = (
+                "val"
+                if args.dataset == "childplay"
+                and (args.data_dir / "val_preprocessed.json").exists()
+                else "test"
+            )
+            eval_ds = SecondaryEvalDataset(
+                args.data_dir, transform, split=eval_split, sample_rate=sample_rate
+            )
         eval_loader = DataLoader(
             eval_ds,
             batch_size=args.batch_size,
@@ -92,9 +147,12 @@ def main():
             collate_fn=collate_batch,
         )
 
-    optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=args.lr)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=args.epochs, eta_min=1e-7
+    param_groups = build_optimizer_param_groups(model, lr=args.lr, lr_inout=args.lr_inout)
+    optimizer = torch.optim.Adam(param_groups)
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-7)
+        if args.scheduler == "cosine"
+        else None
     )
 
     start_epoch = 0
@@ -111,7 +169,15 @@ def main():
 
     (exp_dir / "config.json").write_text(
         json.dumps(
-            {**vars(args), "data_dir": str(args.data_dir), "out_dir": str(args.out_dir), **counts},
+            {
+                **vars(args),
+                "data_dir": str(args.data_dir),
+                "out_dir": str(args.out_dir),
+                "init_ckpt": str(args.init_ckpt) if args.init_ckpt is not None else None,
+                "inout": use_inout,
+                "frame_sample_every": sample_rate,
+                **counts,
+            },
             indent=2,
         ),
         encoding="utf-8",
@@ -124,7 +190,7 @@ def main():
             {
                 "decoder": model.decoder_state_dict(),
                 "optimizer": optimizer.state_dict(),
-                "scheduler": scheduler.state_dict(),
+                "scheduler": scheduler.state_dict() if scheduler is not None else None,
                 "scaler": scaler.state_dict(),
                 "epoch": completed_epoch,
                 "global_step": step,
@@ -152,6 +218,7 @@ def main():
             save_every_sec=args.save_every_sec,
             max_steps=args.max_steps,
             deadline=deadline,
+            inout_loss_lambda=args.inout_loss_lambda if use_inout else 0.0,
         )
         if hit_deadline:
             print(
@@ -163,15 +230,26 @@ def main():
         elapsed_total = elapsed_prev + (time.monotonic() - session_start)
         eval_metrics = {}
         if eval_loader is not None:
-            eval_metrics = evaluate_gazefollow(
-                model,
-                eval_loader,
-                device=device,
-                amp_dtype=amp_dtype,
-                show_progress=True,
-            )
-            if eval_metrics["min_l2"] < best_min_l2:
-                best_min_l2 = eval_metrics["min_l2"]
+            if args.dataset == "gazefollow":
+                eval_metrics = evaluate_gazefollow(
+                    model,
+                    eval_loader,
+                    device=device,
+                    amp_dtype=amp_dtype,
+                    show_progress=True,
+                )
+                score_l2 = eval_metrics["min_l2"]
+            else:
+                eval_metrics = evaluate_secondary(
+                    model,
+                    eval_loader,
+                    device=device,
+                    amp_dtype=amp_dtype,
+                    show_progress=True,
+                )
+                score_l2 = eval_metrics["l2"]
+            if score_l2 < best_min_l2:
+                best_min_l2 = score_l2
                 atomic_save(model.decoder_state_dict(), best_ckpt)
 
         save_state(global_step, completed_epoch=epoch, best_l2=best_min_l2)
@@ -184,11 +262,24 @@ def main():
             **eval_metrics,
         }
         append_jsonl(log_path, rec)
-        if eval_metrics:
+        if eval_metrics and args.dataset == "gazefollow":
             print(
                 f"EPOCH {epoch:02d} DONE | train_loss={avg_loss:.4f} | "
                 f"AUC={eval_metrics['auc']:.4f} | Avg L2={eval_metrics['avg_l2']:.4f} | "
                 f"Min L2={eval_metrics['min_l2']:.4f} | best={best_min_l2:.4f} | "
+                f"elapsed={elapsed_total / 3600.0:.2f}h",
+                flush=True,
+            )
+        elif eval_metrics:
+            ap_str = (
+                f"{eval_metrics['inout_ap']:.4f}"
+                if eval_metrics.get("inout_ap") is not None
+                else "n/a"
+            )
+            print(
+                f"EPOCH {epoch:02d} DONE | train_loss={avg_loss:.4f} | "
+                f"AUC={eval_metrics['auc']:.4f} | L2={eval_metrics['l2']:.4f} | "
+                f"Inout AP={ap_str} | best_l2={best_min_l2:.4f} | "
                 f"elapsed={elapsed_total / 3600.0:.2f}h",
                 flush=True,
             )

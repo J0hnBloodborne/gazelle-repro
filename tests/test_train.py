@@ -6,7 +6,7 @@ from torch import nn
 from torch.utils.data import Dataset
 
 from gazelle.checkpoint import atomic_save, load_resume_checkpoint, resolve_precision
-from gazelle.engine import train_one_epoch
+from gazelle.engine import build_optimizer_param_groups, train_one_epoch
 from gazelle.model import GazeLLE
 
 
@@ -155,3 +155,67 @@ def test_train_one_epoch_stops_cleanly_at_deadline(tmp_path: Path):
 def _collate(batch):
     cols = list(zip(*batch, strict=True))
     return tuple(torch.stack(c) if isinstance(c[0], torch.Tensor) else list(c) for c in cols)
+
+
+class SyntheticMixedInoutDataset(Dataset):
+    def __init__(self, inout_flags):
+        self.flags = list(inout_flags)
+
+    def __len__(self):
+        return len(self.flags)
+
+    def __getitem__(self, idx):
+        flag = self.flags[idx]
+        img = torch.randn(3, 56, 56)
+        bbox = [0.2, 0.2, 0.5, 0.5]
+        gx, gy = ([0.7], [0.7]) if flag else ([-1.0], [-1.0])
+        hm = torch.zeros(8, 8)
+        if flag:
+            hm[5, 5] = 1.0
+        return img, bbox, gx, gy, torch.tensor(flag, dtype=torch.long), 56, 56, hm
+
+
+def test_build_optimizer_param_groups_splits_inout_lr():
+    model = GazeLLE(
+        TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8), inout=True
+    )
+    groups = build_optimizer_param_groups(model, lr=1e-5, lr_inout=1e-2)
+    assert len(groups) == 2
+    by_lr = {g["lr"]: g["params"] for g in groups}
+    assert set(by_lr) == {1e-2, 1e-5}
+    total_grouped = sum(p.numel() for g in groups for p in g["params"])
+    total_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    assert total_grouped == total_trainable
+
+
+def test_train_one_epoch_inout_handles_mixed_and_all_out_of_frame_batches(tmp_path: Path):
+    torch.manual_seed(0)
+    model = GazeLLE(
+        TinyBackbone(), dim=32, num_layers=1, in_size=(56, 56), out_size=(8, 8), inout=True
+    )
+    inout_before = model.inout_token.weight.detach().clone()
+    groups = build_optimizer_param_groups(model, lr=1e-4, lr_inout=1e-2)
+    opt = torch.optim.Adam(groups)
+    # Batch 1: mixed (1 in, 1 out); Batch 2: all out-of-frame (0, 0) must not produce NaN
+    dl = torch.utils.data.DataLoader(
+        SyntheticMixedInoutDataset([1, 0, 0, 0]), batch_size=2, shuffle=False, collate_fn=_collate
+    )
+    avg_loss, steps, hit_deadline = train_one_epoch(
+        model=model,
+        loader=dl,
+        optimizer=opt,
+        scheduler=None,
+        device=torch.device("cpu"),
+        amp_dtype=None,
+        grad_accum=1,
+        epoch=0,
+        global_step=0,
+        log_path=tmp_path / "log.jsonl",
+        save_fn=lambda _s: None,
+        log_every=1,
+        inout_loss_lambda=1.0,
+    )
+    assert hit_deadline is False
+    assert steps == 2
+    assert torch.isfinite(torch.tensor(avg_loss)) and avg_loss > 0.0
+    assert not torch.equal(model.inout_token.weight, inout_before)

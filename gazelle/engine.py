@@ -8,7 +8,25 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from gazelle.checkpoint import append_jsonl
-from gazelle.metrics import gazefollow_auc, gazefollow_l2
+from gazelle.metrics import gazefollow_auc, gazefollow_l2, inout_ap, vat_auc, vat_l2
+
+
+def build_optimizer_param_groups(model, lr, lr_inout=None):
+    """Split trainable decoder parameters into inout and non-inout LR groups when requested."""
+    if lr_inout is None or not getattr(model, "inout", False):
+        return [{"params": [p for p in model.parameters() if p.requires_grad], "lr": lr}]
+    inout_params = [
+        p for name, p in model.named_parameters() if p.requires_grad and "inout" in name
+    ]
+    base_params = [
+        p for name, p in model.named_parameters() if p.requires_grad and "inout" not in name
+    ]
+    groups = []
+    if base_params:
+        groups.append({"params": base_params, "lr": lr})
+    if inout_params:
+        groups.append({"params": inout_params, "lr": lr_inout})
+    return groups
 
 
 def param_counts(model):
@@ -114,6 +132,57 @@ def evaluate_gazefollow(
 
 
 @torch.no_grad()
+def evaluate_secondary(
+    model,
+    loader,
+    device,
+    amp_dtype=None,
+    show_progress=True,
+):
+    """Evaluate a GazeLLE model on VideoAttentionTarget, ChildPlay, or GOO-Real."""
+    model.eval()
+    aucs, l2s = [], []
+    inout_preds_all, inout_gts_all = [], []
+    num_images = 0
+
+    t0 = time.perf_counter()
+    iterator = tqdm(loader, desc="Eval Secondary", leave=False) if show_progress else loader
+    for images, bboxes, gazex, gazey, inout, _heights, _widths in iterator:
+        num_images += images.shape[0]
+        images_dev = images.to(device, non_blocking=True)
+        if amp_dtype is not None and device.type == "cuda":
+            with torch.amp.autocast("cuda", dtype=amp_dtype):
+                hm_preds, io_preds = model(images_dev, bboxes, return_inout=True)
+        else:
+            hm_preds, io_preds = model(images_dev, bboxes, return_inout=True)
+
+        for i in range(images.shape[0]):
+            for j in range(len(bboxes[i])):
+                is_in = int(inout[i][j])
+                if is_in == 1:
+                    hm = hm_preds[i][j].float().cpu()
+                    aucs.append(vat_auc(hm, gazex[i][j][0], gazey[i][j][0]))
+                    l2s.append(vat_l2(hm, gazex[i][j][0], gazey[i][j][0]))
+                inout_gts_all.append(is_in)
+                if io_preds is not None:
+                    inout_preds_all.append(float(io_preds[i][j].float().item()))
+
+    elapsed = time.perf_counter() - t0
+    ap = None
+    if inout_preds_all and len(set(inout_gts_all)) == 2:
+        ap = inout_ap(inout_gts_all, inout_preds_all)
+    return {
+        "auc": float(np.mean(aucs)) if aucs else 0.0,
+        "l2": float(np.mean(l2s)) if l2s else 0.0,
+        "inout_ap": ap,
+        "num_in_frame": len(aucs),
+        "num_heads": len(inout_gts_all),
+        "num_images": num_images,
+        "eval_sec": round(elapsed, 2),
+    }
+
+
+@torch.no_grad()
 def measure_multiperson_latency(model, device, amp_dtype=None, counts=(1, 2, 4, 8, 16), repeats=25):
     """Measure amortized single-image inference latency as the number of people increases."""
     model.eval()
@@ -166,6 +235,7 @@ def train_one_epoch(
     save_every_sec=600,
     max_steps=0,
     deadline=None,
+    inout_loss_lambda=0.0,
 ):
     """Run one epoch with gradient accumulation, AMP forward, fp32 BCE loss, and periodic saves."""
     if scaler is None:
@@ -179,20 +249,45 @@ def train_one_epoch(
     t_window = time.monotonic()
     imgs_window = 0
     loss_val = 0.0
+    use_inout = bool(getattr(model, "inout", False))
 
     for batch in loader:
-        imgs, bboxes, _gx, _gy, _inout, _h, _w, heatmaps = batch
+        imgs, bboxes, _gx, _gy, inout_t, _h, _w, heatmaps = batch
         imgs_dev = imgs.to(device, non_blocking=True)
         targets = heatmaps.to(device, non_blocking=True)
         per_img_boxes = [[b] for b in bboxes]
 
-        if amp_dtype is not None and device.type == "cuda":
-            with torch.amp.autocast("cuda", dtype=amp_dtype):
-                preds = torch.stack(model(imgs_dev, per_img_boxes)).squeeze(1)
+        if use_inout:
+            inout_dev = inout_t.to(device, non_blocking=True)
+            if amp_dtype is not None and device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=amp_dtype):
+                    hm_out, io_out = model(imgs_dev, per_img_boxes, return_inout=True)
+            else:
+                hm_out, io_out = model(imgs_dev, per_img_boxes, return_inout=True)
+            preds = torch.stack(hm_out).squeeze(1)
+            io_preds = torch.stack(io_out).squeeze(1)
+            in_mask = inout_dev.bool()
+            if in_mask.any():
+                hm_loss = F.binary_cross_entropy(
+                    preds[in_mask].float().clamp(1e-7, 1.0 - 1e-7),
+                    targets[in_mask].float(),
+                )
+            else:
+                hm_loss = preds.float().sum() * 0.0
+            io_loss = F.binary_cross_entropy(
+                io_preds.float().clamp(1e-7, 1.0 - 1e-7),
+                inout_dev.float(),
+            )
+            loss = hm_loss + float(inout_loss_lambda) * io_loss
         else:
-            preds = torch.stack(model(imgs_dev, per_img_boxes)).squeeze(1)
-
-        loss = F.binary_cross_entropy(preds.float().clamp(1e-7, 1.0 - 1e-7), targets.float())
+            if amp_dtype is not None and device.type == "cuda":
+                with torch.amp.autocast("cuda", dtype=amp_dtype):
+                    preds = torch.stack(model(imgs_dev, per_img_boxes)).squeeze(1)
+            else:
+                preds = torch.stack(model(imgs_dev, per_img_boxes)).squeeze(1)
+            loss = F.binary_cross_entropy(
+                preds.float().clamp(1e-7, 1.0 - 1e-7), targets.float()
+            )
         scaler.scale(loss / grad_accum).backward()
 
         loss_val = float(loss.item())
@@ -268,6 +363,7 @@ def train_one_epoch(
                 },
             )
 
-    scheduler.step()
+    if scheduler is not None:
+        scheduler.step()
     avg_loss = total_loss / max(micro_count, 1)
     return avg_loss, global_step, False
