@@ -6,7 +6,7 @@ From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large
 
 | Path | Purpose |
 |---|---|
-| `gazelle/backbones.py` | Frozen vision encoder wrappers (`DinoV2Backbone`), `BACKBONES` registry, and image transforms |
+| `gazelle/backbones.py` | Frozen vision encoder wrappers (`DinoV2Backbone`, `TimmViTBackbone`), `BACKBONES` registry, and image transforms |
 | `gazelle/model.py` | Gaze-LLE decoder: linear projection, 2D sin/cos positional encoding, head-box prompt, 3-layer Transformer decoder, `64x64` heatmap head |
 | `gazelle/data.py` | GazeFollow annotation compiler, Gaussian target maps (`sigma=3`), online augmentations, and PyTorch datasets |
 | `gazelle/metrics.py` | GazeFollow ROC AUC, Avg L2, and Min L2 |
@@ -50,16 +50,30 @@ python -m scripts.preprocess --data-dir runs/data/gazefollow
 
 Frozen DINOv2 backbones (`dinov2_vits14`, `dinov2_vitb14`, `dinov2_vitl14`) download automatically from PyTorch Hub on first use.
 
-## Gate 1 verified results (GazeFollow test, 4,782 heads)
+## Gate 1 and Gate 2 verified results (GazeFollow test, 4,782 heads)
 
-Official `fkryan/gazelle` decoder checkpoints loaded into `gazelle/model.py` (`bf16`):
+Official `fkryan/gazelle` decoder checkpoints (Gate 1) and our from-scratch 15-epoch `ViT-B/14` retrain (Gate 2, `vitb_gazefollow`, trained in `14.26h` on Kaggle T4 `fp16` with `bs=30`, `eff_bs=60`, Adam `lr=1e-3`, cosine schedule), evaluated in `bf16` on an idle RTX 3070:
 
-| Model | Source | AUC | Avg L2 | Min L2 | Trainable params |
-|---|---|---:|---:|---:|---:|
-| `dinov2_vitb14` | Published | 0.956 | 0.104 | 0.045 | ~2.83M |
-| `dinov2_vitb14` | Ours (Gate 1) | 0.9561 | 0.1040 | 0.0454 | 2,826,752 (3.16%) |
-| `dinov2_vitl14` | Published | 0.958 | 0.099 | 0.041 | ~2.89M |
-| `dinov2_vitl14` | Ours (Gate 1) | 0.9584 | 0.0987 | 0.0413 | 2,892,288 (0.94%) |
+| Model | Source | AUC | Avg L2 | Min L2 | Trainable params | Train time |
+|---|---|---:|---:|---:|---:|---:|
+| `dinov2_vitb14` | Published | 0.956 | 0.104 | 0.045 | ~2.83M | - |
+| `dinov2_vitb14` | Official ckpt (Gate 1) | 0.9561 | 0.1040 | 0.0454 | 2,826,752 (3.16%) | - |
+| `dinov2_vitb14` | Retrained from scratch (Gate 2) | 0.9535 | 0.1128 | 0.0515 | 2,826,752 (3.16%) | 14.26h (T4 `fp16`) |
+| `dinov2_vitl14` | Published | 0.958 | 0.099 | 0.041 | ~2.89M | - |
+| `dinov2_vitl14` | Official ckpt (Gate 1) | 0.9584 | 0.0987 | 0.0413 | 2,892,288 (0.94%) | - |
+
+### Dedicated RTX 3070 benchmark (`dinov2_vitb14`, idle GPU)
+
+Measured with `python -m scripts.bench --backbone dinov2_vitb14` (`89,407,232` total params, `2,826,752` trainable):
+
+| Precision | Batch size | Peak alloc (GB) | Peak reserved (GB) | Throughput (img/s) | Est. min/epoch | Est. 15 ep (h) |
+|---|---:|---:|---:|---:|---:|---:|
+| `bf16` | 8 | 0.66 | 0.80 | 85.6 | 23.7 | 5.94 |
+| `bf16` | 12 | 0.81 | 0.96 | 91.7 | 22.2 | 5.55 |
+| `bf16` | 15 | 0.92 | 1.10 | 93.4 | 21.8 | 5.44 |
+| `bf16` | 20 | 1.09 | 1.34 | 92.3 | 22.0 | 5.51 |
+| `bf16` | 30 | 1.45 | 1.73 | 93.7 | 21.7 | 5.42 |
+| `fp32` | 8 | 0.88 | 1.06 | 36.9 | 55.0 | 13.76 |
 
 ## Verification and benchmark
 
