@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from gazelle.metrics import gazefollow_auc, gazefollow_l2
+from gazelle.metrics import gazefollow_auc, gazefollow_l2, inout_ap, vat_auc, vat_l2
 
 
 def test_l2_zero_when_peak_matches_single_annotation():
@@ -52,3 +52,33 @@ def test_auc_clamps_boundary_coordinates_and_ignores_negative():
     auc = gazefollow_auc(heatmap, [-1.0, 1.0], [-1.0, 1.0], height=64, width=64)
     assert math.isfinite(auc)
     assert auc > 0.99
+
+
+def test_vat_l2_zero_and_offset():
+    hm = torch.zeros(64, 64)
+    hm[16, 32] = 1.0  # (0.5, 0.25)
+    assert vat_l2(hm, 0.5, 0.25) == pytest.approx(0.0, abs=1e-7)
+    hm_origin = torch.zeros(64, 64)
+    hm_origin[0, 0] = 1.0
+    assert vat_l2(hm_origin, 0.3, 0.4) == pytest.approx(0.5, abs=1e-7)
+
+
+def test_vat_auc_peak_uniform_and_boundary():
+    yy, xx = torch.meshgrid(
+        torch.linspace(0, 1, 64), torch.linspace(0, 1, 64), indexing="ij"
+    )
+    peak_hm = torch.exp(-((xx - 0.5) ** 2 + (yy - 0.25) ** 2) / (2 * 0.05**2))
+    assert vat_auc(peak_hm, 0.5, 0.25) > 0.99
+
+    uniform = torch.full((64, 64), 0.5)
+    assert vat_auc(uniform, 0.5, 0.5) == pytest.approx(0.5, abs=1e-6)
+
+    corner = torch.exp(-((xx - 1.0) ** 2 + (yy - 1.0) ** 2) / (2 * 0.05**2))
+    auc_corner = vat_auc(corner, 1.0, 1.0)
+    assert math.isfinite(auc_corner) and auc_corner > 0.99
+
+
+def test_inout_ap_perfect_and_partial():
+    assert inout_ap([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]) == pytest.approx(1.0, abs=1e-6)
+    ap_low = inout_ap([0, 0, 1, 1], [0.9, 0.8, 0.2, 0.1])
+    assert 0.0 <= ap_low < 0.6
