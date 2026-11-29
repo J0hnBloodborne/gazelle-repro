@@ -452,10 +452,12 @@ def _extract_gooreal_head_box(bboxes, labels, hx, hy):
     return [hx - half_w, hy - half_h, hx + half_w, hy + half_h]
 
 
-def _iter_gooreal_records(data_dir):
+def _iter_gooreal_records(data_dir, split_filter=None):
     rec_json = data_dir / "gooreal_records.json"
     if rec_json.exists():
         for rec in json.loads(rec_json.read_text(encoding="utf-8")):
+            if split_filter is not None and rec.get("split") != split_filter:
+                continue
             yield rec
         return
 
@@ -472,6 +474,9 @@ def _iter_gooreal_records(data_dir):
     for pq_path in parquets:
         table = pq.read_table(pq_path)
         for row in table.to_pylist():
+            if split_filter is not None and row.get("split") != split_filter:
+                global_idx += 1
+                continue
             img_name = f"{global_idx:06d}.jpg"
             rel_path = f"images/{img_name}"
             dst_img = data_dir / rel_path
@@ -489,9 +494,7 @@ def preprocess_gooreal(data_dir, split_filter="test"):
     """Compile GOO-Real records/parquets into preprocessed JSON using 640x480 reference coords."""
     data_dir = Path(data_dir)
     frames = []
-    for row in _iter_gooreal_records(data_dir):
-        if split_filter is not None and row.get("split") != split_filter:
-            continue
+    for row in _iter_gooreal_records(data_dir, split_filter=split_filter):
         rel_path = row["path"]
         img_path = data_dir / rel_path
         if not img_path.exists():
