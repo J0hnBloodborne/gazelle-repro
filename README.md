@@ -1,17 +1,17 @@
 # Gaze-LLE reproduction
 
-From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders* (Ryan et al., CVPR 2025) on GazeFollow.
+From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders* (Ryan et al., CVPR 2025) on GazeFollow, VideoAttentionTarget, and GOO-Real.
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
 | `gazelle/backbones.py` | Frozen vision encoder wrappers (`DinoV2Backbone`, `TimmViTBackbone`), `BACKBONES` registry, and image transforms |
-| `gazelle/model.py` | Gaze-LLE decoder: linear projection, 2D sin/cos positional encoding, head-box prompt, 3-layer Transformer decoder, `64x64` heatmap head |
-| `gazelle/data.py` | GazeFollow annotation compiler, Gaussian target maps (`sigma=3`), online augmentations, and PyTorch datasets |
-| `gazelle/metrics.py` | GazeFollow ROC AUC, Avg L2, and Min L2 |
+| `gazelle/model.py` | Gaze-LLE decoder: linear projection, 2D sin/cos positional encoding, head-box prompt, optional `inout` token and MLP head, 3-layer Transformer decoder, `64x64` heatmap head |
+| `gazelle/data.py` | GazeFollow, VideoAttentionTarget, ChildPlay, and GOO-Real preprocessors, Gaussian target maps (`sigma=3`), online augmentations, and PyTorch datasets |
+| `gazelle/metrics.py` | GazeFollow ROC AUC / Avg L2 / Min L2, VideoAttentionTarget AUC / L2, and in/out-of-frame AP |
 | `gazelle/checkpoint.py` | Shared atomic checkpoint save/load, precision/GradScaler helper, RNG seeding, and JSONL logging |
-| `gazelle/engine.py` | Training loop, GazeFollow evaluation, multi-person latency audit, and bbox perturbation helpers |
+| `gazelle/engine.py` | Training loop (with logit-space `inout` BCE and split learning rates), evaluation loops, multi-person latency audit, and bbox perturbation helpers |
 | `gazelle/demo.py` | MTCNN face/head detection and multi-person heatmap/gaze-vector rendering |
 | `gazelle/plotting.py` | Training curves, ablation plots, latency scaling, backbone comparison, and markdown summary table |
 | `scripts/` | Thin CLI entrypoints (`preprocess`, `bench`, `eval`, `train`, `demo`, `plot`, `kaggle_run`) |
@@ -79,6 +79,48 @@ All checkpoints were evaluated locally on an idle RTX 3070 (`bf16`, `runs/eval/*
 | `vitb_4layer` | 4 decoder layers | 0.9495 | 0.1235 | 0.0598 | 3,615,744 |
 | `vitb_no_prompt` | 3 layers, no head prompt | 0.9342 | 0.1691 | 0.1030 | 2,826,752 |
 
+## Secondary datasets (VideoAttentionTarget and GOO-Real)
+
+All secondary evaluations ran locally on an RTX 3070 (`bf16`, `runs/eval_secondary/*.json`). ChildPlay preprocessing and training support are implemented and unit-tested, while the ChildPlay dataset itself requires Idiap researcher EULA approval and was not downloaded.
+
+### VideoAttentionTarget test (13,127 frames, 20,655 in-frame / 31,978 heads)
+
+Fine-tuned models initialized from our retrained GazeFollow checkpoints (`vitb_gazefollow/best.pt`, `vitl_gazefollow/best.pt`) and trained for 8 epochs on VAT (`frame_sample_every=6`, effective batch size 60, `lr=1e-5`, `lr_inout=1e-2`, `inout_loss_lambda=1.0`, constant LR, `bf16`, logit-space `inout` BCE).
+
+| Run | Mode | AUC | L2 | Inout AP | Trainable params |
+|---|---|---:|---:|---:|---:|
+| Published ViT-B/14 + inout | Paper Table 1 | 0.933 | 0.107 | 0.897 | ~2.86M |
+| `official_vitb_inout` | Gate 1 | 0.9325 | 0.1076 | 0.8972 | 2,860,033 (3.20%) |
+| `official_vitb` (GazeFollow) | Zero-shot | 0.9322 | 0.1048 | n/a | 2,826,752 (3.16%) |
+| `retrained_vitb` (GazeFollow) | Zero-shot | 0.9284 | 0.1113 | n/a | 2,826,752 (3.16%) |
+| `vitb_vat` (`epoch_02.pt`) | Fine-tuned | 0.9302 | 0.1116 | 0.8836 | 2,860,033 (3.20%) |
+| `vitb_vat` (`best.pt` / epoch 0) | Fine-tuned | 0.9298 | 0.1109 | 0.8805 | 2,860,033 (3.20%) |
+| Published ViT-L/14 + inout | Paper Table 1 | 0.937 | 0.103 | 0.903 | ~2.93M |
+| `official_vitl_inout` | Gate 1 | 0.9372 | 0.1035 | 0.9011 | 2,925,569 (0.95%) |
+| `official_vitl` (GazeFollow) | Zero-shot | 0.9365 | 0.1004 | n/a | 2,892,288 (0.94%) |
+| `retrained_vitl` (GazeFollow) | Zero-shot | 0.9362 | 0.1001 | n/a | 2,892,288 (0.94%) |
+| `vitl_vat` (`epoch_02.pt`) | Fine-tuned | 0.9376 | 0.1019 | 0.8999 | 2,925,569 (0.95%) |
+| `vitl_vat` (`best.pt` / epoch 0) | Fine-tuned | 0.9369 | 0.0999 | 0.8833 | 2,925,569 (0.95%) |
+
+### GOO-Real zero-shot transfer (`testdense`, 2,146 frames)
+
+All checkpoints trained on GazeFollow only and evaluated zero-shot on GOO-Real `testdense` (`markytools/goorealv3` `640x480` coordinate space):
+
+| Run | Backbone | AUC | L2 |
+|---|---|---:|---:|
+| Published ViT-B/14 (Paper Table 5) | `dinov2_vitb14` | 0.901 | 0.174 |
+| Published ViT-L/14 (Paper Table 5) | `dinov2_vitl14` | 0.898 | 0.175 |
+| `retrained_vitl` | `dinov2_vitl14` | 0.9055 | 0.1648 |
+| `official_vitb` | `dinov2_vitb14` | 0.8970 | 0.1735 |
+| `official_vitl` | `dinov2_vitl14` | 0.8970 | 0.1738 |
+| `retrained_vitb` | `dinov2_vitb14` | 0.8910 | 0.1851 |
+| `dinov2_vits14_gazefollow` | `dinov2_vits14` | 0.8630 | 0.2049 |
+| `mae_vitb16_gazefollow` | `mae_vitb16` | 0.8114 | 0.2352 |
+| `siglip_vitb16_gazefollow` | `siglip_vitb16` | 0.7958 | 0.2444 |
+| `clip_vitb16_gazefollow` | `clip_vitb16` | 0.7897 | 0.2597 |
+
+Out-of-domain transfer on retail shelves widens the gap between DINOv2 ViT-B and language-supervised encoders (CLIP, SigLIP) from ~2.2 AUC points on GazeFollow to 9.5–10.1 AUC points. MAE also transfers better than CLIP and SigLIP on GOO-Real despite trailing slightly on GazeFollow L2.
+
 ### Dedicated RTX 3070 benchmarks (idle GPU)
 
 Measured with `python -m scripts.bench`:
@@ -120,6 +162,16 @@ Run the no-head-prompt ablation:
 
 ```bash
 python -m scripts.train --exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16 --no-head-prompt
+```
+
+Preprocess, fine-tune, and evaluate on VideoAttentionTarget (or evaluate zero-shot on GOO-Real):
+
+```bash
+python -m scripts.preprocess --dataset vat --data-dir runs/data/videoattentiontarget
+python -m scripts.train --exp vitb_vat --dataset vat --data-dir runs/data/videoattentiontarget --backbone dinov2_vitb14 --inout --init-ckpt runs/train/vitb_gazefollow/best.pt --epochs 8 --batch-size 15 --eff-batch-size 60 --lr 1e-5 --lr-inout 1e-2 --inout-loss-lambda 1.0 --frame-sample-every 6 --scheduler none --precision bf16 --save-epoch-ckpts
+python -m scripts.eval --dataset vat --data-dir runs/data/videoattentiontarget --backbone dinov2_vitb14 --inout --ckpt runs/train/vitb_vat/epoch_02.pt --out runs/eval_secondary/vat_finetuned_vitb.json
+python -m scripts.preprocess --dataset gooreal --split testdense --data-dir runs/data/gooreal
+python -m scripts.eval --dataset gooreal --split testdense --data-dir runs/data/gooreal --backbone dinov2_vitl14 --ckpt runs/train/vitl_gazefollow/best.pt --out runs/eval_secondary/gooreal_retrained_vitl.json
 ```
 
 ## Kaggle T4 x2 (CLI)
