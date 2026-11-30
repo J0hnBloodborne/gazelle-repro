@@ -1,6 +1,6 @@
 # Gaze-LLE reproduction
 
-From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders* (Ryan et al., CVPR 2025) on GazeFollow, VideoAttentionTarget, and GOO-Real.
+From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders* (Ryan et al., CVPR 2025) on GazeFollow, VideoAttentionTarget, ChildPlay, and GOO-Real.
 
 ## Repository layout
 
@@ -79,9 +79,9 @@ All checkpoints were evaluated locally on an idle RTX 3070 (`bf16`, `runs/eval/*
 | `vitb_4layer` | 4 decoder layers | 0.9495 | 0.1235 | 0.0598 | 3,615,744 |
 | `vitb_no_prompt` | 3 layers, no head prompt | 0.9342 | 0.1691 | 0.1030 | 2,826,752 |
 
-## Secondary datasets (VideoAttentionTarget and GOO-Real)
+## Secondary datasets (VideoAttentionTarget, ChildPlay, and GOO-Real)
 
-All secondary evaluations ran locally on an RTX 3070 (`bf16`, `runs/eval_secondary/*.json`). ChildPlay preprocessing and training support are implemented and unit-tested, while the ChildPlay dataset itself requires Idiap researcher EULA approval and was not downloaded.
+All secondary evaluations ran locally on an RTX 3070 (`bf16`, `runs/eval_secondary/*.json`).
 
 ### VideoAttentionTarget test (13,127 frames, 20,655 in-frame / 31,978 heads)
 
@@ -101,6 +101,31 @@ Fine-tuned models initialized from our retrained GazeFollow checkpoints (`vitb_g
 | `retrained_vitl` (GazeFollow) | Zero-shot | 0.9362 | 0.1001 | n/a | 2,892,288 (0.94%) |
 | `vitl_vat` (`epoch_02.pt`) | Fine-tuned | 0.9376 | 0.1019 | 0.8999 | 2,925,569 (0.95%) |
 | `vitl_vat` (`best.pt` / epoch 0) | Fine-tuned | 0.9369 | 0.0999 | 0.8833 | 2,925,569 (0.95%) |
+
+### ChildPlay test (9,934 frames, 21,390 in-frame / 22,649 heads)
+
+Annotations come from Zenodo record `8252535` (`ChildPlay-gaze.tar.gz`), and video clips were reconstructed via `yt-dlp` (`91/95` YouTube videos available: `21/21` test, `6/6` val, `64/68` train; `95,169` train / `10,037` val / `9,934` test preprocessed frames). Fine-tuned models initialized from our retrained GazeFollow checkpoints (`vitb_gazefollow/best.pt`, `vitl_gazefollow/best.pt`) and trained for 3 epochs (`frame_sample_every=3`, effective batch size 60, `lr=1e-4`, `lr_inout=2e-4`, `inout_loss_lambda=0.1`, constant LR, `bf16`, checkpoint selected on `val`).
+
+| Run | Mode | Backbone | AUC | L2 | Inout AP |
+|---|---|---|---:|---:|---:|
+| Published ViT-B/14 (Table 5) | Zero-shot (GazeFollow) | `dinov2_vitb14` | 0.946 | 0.114 | n/a |
+| `official_vitb` | Zero-shot (GazeFollow) | `dinov2_vitb14` | 0.9455 | 0.1150 | n/a |
+| `retrained_vitb` | Zero-shot (GazeFollow) | `dinov2_vitb14` | 0.9376 | 0.1202 | n/a |
+| Published ViT-L/14 (Table 5) | Zero-shot (GazeFollow) | `dinov2_vitl14` | 0.951 | 0.101 | n/a |
+| `official_vitl` | Zero-shot (GazeFollow) | `dinov2_vitl14` | 0.9505 | 0.1020 | n/a |
+| `retrained_vitl` | Zero-shot (GazeFollow) | `dinov2_vitl14` | 0.9443 | 0.1105 | n/a |
+| `dinov2_vits14_gazefollow` | Zero-shot (GazeFollow) | `dinov2_vits14` | 0.9281 | 0.1370 | n/a |
+| `clip_vitb16_gazefollow` | Zero-shot (GazeFollow) | `clip_vitb16` | 0.9235 | 0.1436 | n/a |
+| `siglip_vitb16_gazefollow` | Zero-shot (GazeFollow) | `siglip_vitb16` | 0.9170 | 0.1548 | n/a |
+| `mae_vitb16_gazefollow` | Zero-shot (GazeFollow) | `mae_vitb16` | 0.9145 | 0.1598 | n/a |
+| `official_vitb_inout` | Zero-shot (VAT) | `dinov2_vitb14` | 0.9448 | 0.1172 | 0.9911 |
+| `vitb_vat` (`epoch_02.pt`) | Zero-shot (VAT) | `dinov2_vitb14` | 0.9372 | 0.1210 | 0.9934 |
+| `official_vitl_inout` | Zero-shot (VAT) | `dinov2_vitl14` | 0.9495 | 0.1040 | 0.9927 |
+| `vitl_vat` (`epoch_02.pt`) | Zero-shot (VAT) | `dinov2_vitl14` | 0.9436 | 0.1126 | 0.9953 |
+| Published ViT-B/14 (Table 4) | Fine-tuned (3 ep) | `dinov2_vitb14` | 0.949 | 0.106 | 0.994 |
+| `vitb_childplay` (`best.pt` / ep 1) | Fine-tuned (3 ep) | `dinov2_vitb14` | 0.9394 | 0.1098 | 0.9913 |
+| Published ViT-L/14 (Table 4) | Fine-tuned (3 ep) | `dinov2_vitl14` | 0.951 | 0.101 | 0.994 |
+| `vitl_childplay` (`best.pt` / ep 1) | Fine-tuned (3 ep) | `dinov2_vitl14` | 0.9466 | 0.1072 | 0.9943 |
 
 ### GOO-Real zero-shot transfer (`testdense`, 2,146 frames)
 
@@ -164,12 +189,15 @@ Run the no-head-prompt ablation:
 python -m scripts.train --exp vitb_no_prompt --backbone dinov2_vitb14 --batch-size 30 --eff-batch-size 60 --precision bf16 --no-head-prompt
 ```
 
-Preprocess, fine-tune, and evaluate on VideoAttentionTarget (or evaluate zero-shot on GOO-Real):
+Preprocess, fine-tune, and evaluate on VideoAttentionTarget, ChildPlay, or GOO-Real:
 
 ```bash
 python -m scripts.preprocess --dataset vat --data-dir runs/data/videoattentiontarget
 python -m scripts.train --exp vitb_vat --dataset vat --data-dir runs/data/videoattentiontarget --backbone dinov2_vitb14 --inout --init-ckpt runs/train/vitb_gazefollow/best.pt --epochs 8 --batch-size 15 --eff-batch-size 60 --lr 1e-5 --lr-inout 1e-2 --inout-loss-lambda 1.0 --frame-sample-every 6 --scheduler none --precision bf16 --save-epoch-ckpts
 python -m scripts.eval --dataset vat --data-dir runs/data/videoattentiontarget --backbone dinov2_vitb14 --inout --ckpt runs/train/vitb_vat/epoch_02.pt --out runs/eval_secondary/vat_finetuned_vitb.json
+python -m scripts.preprocess --dataset childplay --data-dir runs/data/childplay
+python -m scripts.train --exp vitb_childplay --dataset childplay --data-dir runs/data/childplay --backbone dinov2_vitb14 --inout --init-ckpt runs/train/vitb_gazefollow/best.pt --epochs 3 --batch-size 15 --eff-batch-size 60 --lr 1e-4 --lr-inout 2e-4 --inout-loss-lambda 0.1 --frame-sample-every 3 --scheduler none --precision bf16 --save-epoch-ckpts
+python -m scripts.eval --dataset childplay --split test --data-dir runs/data/childplay --backbone dinov2_vitb14 --inout --ckpt runs/train/vitb_childplay/best.pt --out runs/eval_secondary/childplay_finetuned_vitb.json
 python -m scripts.preprocess --dataset gooreal --split testdense --data-dir runs/data/gooreal
 python -m scripts.eval --dataset gooreal --split testdense --data-dir runs/data/gooreal --backbone dinov2_vitl14 --ckpt runs/train/vitl_gazefollow/best.pt --out runs/eval_secondary/gooreal_retrained_vitl.json
 ```
