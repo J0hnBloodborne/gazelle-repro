@@ -8,3 +8,7 @@ pytest
 ruff
 facenet-pytorch
 timm
+fastapi
+uvicorn[standard]
+python-multipart
+httpx
