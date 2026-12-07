@@ -1,12 +1,17 @@
+import base64
+import io
+import json
 from pathlib import Path
 
 import cv2
 import numpy as np
 import torch
+from fastapi.testclient import TestClient
 from PIL import Image
 from torch import nn
 
 from gazelle.model import GazeLLE
+from gazelle.web.app import create_app
 from gazelle.web.inference import (
     InferenceEngine,
     assign_track_ids,
@@ -157,3 +162,101 @@ def test_inference_engine_process_video_samples_and_tracks(tmp_path: Path):
     assert out["width"] == 160 and out["height"] == 120
     assert len(out["frames"]) >= 4
     assert all(f["track_ids"] == [0] for f in out["frames"])
+
+
+def _make_test_app(tmp_path: Path):
+    bb = _TinyBackbone()
+    m_io = GazeLLE(bb, dim=32, num_layers=1, in_size=(56, 56), out_size=(64, 64), inout=True)
+    ckpt = tmp_path / "io.pt"
+    torch.save(m_io.decoder_state_dict(), ckpt)
+    preset = ModelPreset("vitb_vat", "ViT-B VAT", "In/Out", "dinov2_vitb14", True, ckpt, (4, 4))
+
+    def builder(_name, inout, existing_backbone=None):
+        b = existing_backbone if existing_backbone is not None else _TinyBackbone()
+        return GazeLLE(b, dim=32, num_layers=1, in_size=(56, 56), out_size=(64, 64), inout=inout), (
+            lambda im: torch.zeros(3, 56, 56)
+        )
+
+    engine = InferenceEngine(
+        presets=[preset],
+        device=torch.device("cpu"),
+        model_builder=builder,
+        detector_fn=lambda im, max_width=None: [[0.15, 0.2, 0.35, 0.45]],
+    )
+    return create_app(engine=engine, root=tmp_path)
+
+
+def _jpeg_bytes(w=100, h=80) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), color=(120, 90, 70)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def test_api_models_detect_and_predict_endpoints(tmp_path: Path):
+    app = _make_test_app(tmp_path)
+    client = TestClient(app)
+
+    r_models = client.get("/api/models")
+    assert r_models.status_code == 200
+    assert r_models.json()["active_model_id"] == "vitb_vat"
+
+    img_bytes = _jpeg_bytes()
+    r_det = client.post("/api/detect", files={"image": ("a.jpg", img_bytes, "image/jpeg")})
+    assert r_det.status_code == 200
+    assert len(r_det.json()["boxes"]) == 1
+
+    r_pred = client.post(
+        "/api/predict",
+        files={"image": ("a.jpg", img_bytes, "image/jpeg")},
+        data={
+            "boxes": json.dumps([[0.15, 0.2, 0.35, 0.45]]),
+            "model_id": "vitb_vat",
+            "disable_head_prompt": "true",
+        },
+    )
+    assert r_pred.status_code == 200
+    body = r_pred.json()
+    assert len(body["peaks"]) == 1 and len(body["inout_scores"]) == 1
+    assert decode_heatmap_b64(body["heatmaps_b64"][0]).shape == (64, 64)
+
+    r_empty = client.post(
+        "/api/predict",
+        files={"image": ("a.jpg", img_bytes, "image/jpeg")},
+        data={"boxes": "[]", "model_id": "vitb_vat"},
+    )
+    assert r_empty.status_code == 200 and r_empty.json()["peaks"] == []
+
+    r_bad = client.post("/api/detect", files={"image": ("bad.jpg", b"not-an-image", "image/jpeg")})
+    assert r_bad.status_code == 400
+
+
+def test_ws_webcam_and_video_process_and_path_traversal(tmp_path: Path):
+    app = _make_test_app(tmp_path)
+    client = TestClient(app)
+
+    b64_img = base64.b64encode(_jpeg_bytes()).decode("ascii")
+    with client.websocket_connect("/ws/webcam") as ws:
+        ws.send_json({"image_b64": b64_img, "model_id": "vitb_vat", "disable_head_prompt": False})
+        msg = ws.receive_json()
+        assert len(msg["boxes"]) == 1
+        assert msg["track_ids"] == [0]
+        assert len(msg["heatmaps_b64"]) == 1
+
+    mp4 = tmp_path / "tiny.mp4"
+    writer = cv2.VideoWriter(str(mp4), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (160, 120))
+    for _ in range(6):
+        writer.write(np.full((120, 160, 3), 80, dtype=np.uint8))
+    writer.release()
+
+    r_vid = client.post(
+        "/api/video/process",
+        files={"video": ("tiny.mp4", mp4.read_bytes(), "video/mp4")},
+        data={"model_id": "vitb_vat", "sample_fps": "5", "disable_head_prompt": "false"},
+    )
+    assert r_vid.status_code == 200
+    vbody = r_vid.json()
+    assert len(vbody["frames"]) >= 2
+    r_file = client.get(vbody["video_url"])
+    assert r_file.status_code == 200 and len(r_file.content) > 0
+
+    assert client.get("/api/video/file/..%2F..%2Fsecret").status_code in (400, 404)
