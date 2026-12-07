@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gaze-LLE Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-title">Gaze-LLE Studio</span>
+        </div>
+        <nav class="mode-tabs" role="tablist" aria-label="Workspace mode">
+          <button class="mode-tab is-active" data-mode="image" role="tab" aria-selected="true">Image</button>
+          <button class="mode-tab" data-mode="webcam" role="tab" aria-selected="false">Webcam</button>
+          <button class="mode-tab" data-mode="video" role="tab" aria-selected="false">Video</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <label class="model-picker">
+          <span class="field-label">Model</span>
+          <select id="modelSelect" aria-label="Model checkpoint"></select>
+        </label>
+        <span id="modelStatus" class="status-note" aria-live="polite"></span>
+        <span id="devicePill" class="device-pill mono">Loading...</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-column">
+        <div id="stageWell" class="stage-well" aria-label="Optical viewport">
+          <video id="webcamVideo" class="hidden-media" playsinline muted></video>
+          <video id="clipVideo" class="clip-video" playsinline preload="auto"></video>
+          <canvas id="stageCanvas" class="stage-canvas"></canvas>
+
+          <div id="emptyPrompt" class="empty-prompt">
+            <p class="empty-title">Drop a photo here or pick a sample scene</p>
+            <p class="empty-sub">Drag on the image at any time to draw a head box manually.</p>
+          </div>
+
+          <div id="stageBanner" class="stage-banner" role="status" aria-live="polite" hidden>
+            <span id="stageBannerText"></span>
+            <button id="stageBannerAction" class="banner-action" hidden></button>
+            <button id="stageBannerClose" class="banner-close" aria-label="Dismiss">&times;</button>
+          </div>
+        </div>
+
+        <!-- Image mode footer bar -->
+        <div id="imageBar" class="transport-bar">
+          <div class="bar-group">
+            <label class="btn btn-primary">
+              Upload photo
+              <input id="imageUpload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+            </label>
+            <select id="sampleSelect" class="select-compact" aria-label="Sample scene">
+              <option value="">Sample scenes</option>
+            </select>
+            <button id="detectBtn" class="btn">Auto-detect</button>
+            <button id="clearBoxesBtn" class="btn">Clear</button>
+            <button id="exportImageBtn" class="btn">Save PNG</button>
+          </div>
+          <div id="imageTelemetry" class="telemetry mono">Ready</div>
+        </div>
+
+        <!-- Webcam mode footer bar -->
+        <div id="webcamBar" class="transport-bar" hidden>
+          <div class="bar-group">
+            <button id="webcamToggleBtn" class="btn btn-primary">Start camera</button>
+            <button id="freezeFrameBtn" class="btn" disabled>Freeze frame</button>
+            <span id="webcamHint" class="hint-text"></span>
+          </div>
+          <div id="webcamTelemetry" class="telemetry mono">Camera stopped</div>
+        </div>
+
+        <!-- Video mode footer bar -->
+        <div id="videoBar" class="transport-bar transport-bar-video" hidden>
+          <div class="video-top-row">
+            <div class="bar-group">
+              <label class="btn btn-primary">
+                Upload video
+                <input id="videoUpload" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+              </label>
+              <label class="inline-select">
+                <span class="field-label">Sample</span>
+                <select id="videoFpsSelect" class="select-compact" aria-label="Sample rate">
+                  <option value="4">4 FPS</option>
+                  <option value="6" selected>6 FPS</option>
+                  <option value="10">10 FPS</option>
+                </select>
+              </label>
+              <button id="videoPlayBtn" class="btn" disabled>Play</button>
+              <button id="videoPrevBtn" class="btn btn-icon" disabled title="Previous sampled frame" aria-label="Previous frame">&lsaquo;</button>
+              <button id="videoNextBtn" class="btn btn-icon" disabled title="Next sampled frame" aria-label="Next frame">&rsaquo;</button>
+              <button id="exportVideoFrameBtn" class="btn" disabled>Save frame</button>
+            </div>
+            <div id="videoTelemetry" class="telemetry mono">Max 30 s, 50 MB</div>
+          </div>
+          <div class="scrubber-wrap">
+            <input id="videoScrubber" class="scrubber" type="range" min="0" max="1000" value="0" disabled aria-label="Video timeline">
+            <canvas id="inoutStrip" class="inout-strip" height="6" aria-hidden="true"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector" aria-label="Inspector">
+        <section class="panel-section">
+          <div class="section-head">
+            <h2 class="section-title">Display &amp; prompt</h2>
+          </div>
+
+          <label class="toggle-row">
+            <span>Head prompt</span>
+            <input id="headPromptToggle" type="checkbox" checked>
+          </label>
+          <p class="help-line">Uncheck to run with <code class="mono">disable_head_prompt=True</code> and watch scene saliency take over.</p>
+
+          <label class="toggle-row">
+            <span>Gaze vectors</span>
+            <input id="vectorsToggle" type="checkbox" checked>
+          </label>
+
+          <label class="toggle-row">
+            <span>Heatmap overlay</span>
+            <input id="heatmapToggle" type="checkbox" checked>
+          </label>
+
+          <label class="slider-row">
+            <div class="slider-labels">
+              <span>Heatmap opacity</span>
+              <span id="opacityValue" class="mono">65%</span>
+            </div>
+            <input id="opacitySlider" type="range" min="0" max="100" value="65">
+          </label>
+        </section>
+
+        <section class="panel-section panel-people">
+          <div class="section-head">
+            <h2 class="section-title">People <span id="peopleCount" class="count-pill mono">0</span></h2>
+            <button id="drawBoxBtn" class="btn btn-small">+ Draw box</button>
+          </div>
+          <p id="peopleHint" class="help-line">Hover a row or reticle to solo its heatmap. Click to pin.</p>
+          <ul id="peopleList" class="people-list"></ul>
+        </section>
+
+        <section class="panel-section panel-meta">
+          <div class="section-head">
+            <h2 class="section-title">Model details</h2>
+          </div>
+          <dl class="meta-grid mono">
+            <dt>Backbone</dt><dd id="metaBackbone">-</dd>
+            <dt>Feature grid</dt><dd id="metaGrid">-</dd>
+            <dt>Decoder params</dt><dd id="metaParams">-</dd>
+            <dt>In/Out head</dt><dd id="metaInout">-</dd>
+          </dl>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

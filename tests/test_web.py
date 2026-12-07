@@ -260,3 +260,14 @@ def test_ws_webcam_and_video_process_and_path_traversal(tmp_path: Path):
     assert r_file.status_code == 200 and len(r_file.content) > 0
 
     assert client.get("/api/video/file/..%2F..%2Fsecret").status_code in (400, 404)
+
+
+def test_static_frontend_assets_served(tmp_path: Path):
+    app = _make_test_app(tmp_path)
+    client = TestClient(app)
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    assert "Gaze-LLE Studio" in r_index.text
+    for asset in ("styles.css", "colormap.js", "canvas.js", "app.js"):
+        r = client.get(f"/static/{asset}")
+        assert r.status_code == 200 and len(r.text) > 100
