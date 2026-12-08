@@ -241,3 +241,9 @@ Run the multi-person custom image demo (auto face detection with MTCNN, or pass 
 ```bash
 python -m scripts.demo --image path/to/photo.jpg --ckpt runs/train/vitb_gazefollow/best.pt --out runs/demo/photo_gaze.png
 ```
+
+Launch the local interactive web studio (Image Studio with manual box editing and prompt-drop toggle, Live Webcam with Freeze Frame, and Short Video tracking) at `http://127.0.0.1:8000`:
+
+```bash
+python -m scripts.serve --port 8000
+```
