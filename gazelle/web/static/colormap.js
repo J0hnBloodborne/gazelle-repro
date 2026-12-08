@@ -80,8 +80,13 @@ export function buildHeatmapCanvas(heatmapsB64, indices, opacity = 0.65, size = 
   const imgData = ctx.createImageData(size, size);
   const dst = imgData.data;
 
-  const threshByte = Math.round(ALPHA_THRESHOLD * 255);
-  const denom = 255 - threshByte;
+  let peak = 0;
+  for (let i = 0; i < merged.length; i++) {
+    if (merged[i] > peak) peak = merged[i];
+  }
+  const scaleTop = Math.max(peak, 96);
+  const threshByte = Math.round(ALPHA_THRESHOLD * scaleTop);
+  const denom = Math.max(1, scaleTop - threshByte);
 
   for (let i = 0; i < merged.length; i++) {
     const v = merged[i];
@@ -90,12 +95,13 @@ export function buildHeatmapCanvas(heatmapsB64, indices, opacity = 0.65, size = 
       dst[o + 3] = 0;
       continue;
     }
-    const norm = (v - threshByte) / denom;
-    // Slight gamma lift makes low-confidence tails readable without tinting the scene.
+    const norm = Math.min(1, (v - threshByte) / denom);
+    const lutIdx = Math.min(255, Math.round(norm * 255));
+    // Slight gamma lift makes mid-confidence gaze mass readable without tinting the scene.
     const alpha = Math.round(Math.pow(norm, 0.72) * opacity * 255);
-    dst[o + 0] = INFERNO_LUT[v * 3 + 0];
-    dst[o + 1] = INFERNO_LUT[v * 3 + 1];
-    dst[o + 2] = INFERNO_LUT[v * 3 + 2];
+    dst[o + 0] = INFERNO_LUT[lutIdx * 3 + 0];
+    dst[o + 1] = INFERNO_LUT[lutIdx * 3 + 1];
+    dst[o + 2] = INFERNO_LUT[lutIdx * 3 + 2];
     dst[o + 3] = Math.min(255, Math.max(0, alpha));
   }
 

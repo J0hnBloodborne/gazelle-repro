@@ -91,6 +91,7 @@ const state = {
 
 const stage = new GazeStage(els.stageCanvas, {
   onBoxesEdited: (boxes, { exitDrawMode = false } = {}) => {
+    hideBanner();
     state.imageBoxes = boxes.map((b) => [...b]);
     if (exitDrawMode) {
       els.drawBoxBtn.classList.remove("btn-active");

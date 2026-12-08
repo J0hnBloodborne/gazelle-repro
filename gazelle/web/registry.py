@@ -136,7 +136,7 @@ SAMPLE_SPECS = [
     ("scene_5p", "Five people", "runs/data/gazefollow/test2/00000000/00000046.jpg"),
     (
         "scene_backfacing",
-        "Back-facing head (manual box)",
+        "Back-facing head",
         "runs/data/gazefollow/test2/00000000/00000196.jpg",
     ),
 ]
