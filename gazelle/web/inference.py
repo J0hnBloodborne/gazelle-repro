@@ -1,8 +1,11 @@
-"""Single-slot GPU inference engine, cached MTCNN, heatmap codec, and video tracking."""
+"""Single-slot GPU inference engine, PCD guidance, UWTF video filtering, and heatmap codec."""
+
+from __future__ import annotations
 
 import base64
 import threading
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import cv2
@@ -11,8 +14,10 @@ import torch
 from PIL import Image
 
 from gazelle.checkpoint import load_decoder_weights, resolve_precision
+from gazelle.diagnostics import batch_heatmap_uncertainty, forward_logits
 from gazelle.engine import param_counts
 from gazelle.model import GazeLLE, build_gazelle
+from gazelle.temporal import assign_track_ids, filter_track_causal, filter_track_window
 from gazelle.web.registry import ModelPreset
 
 
@@ -33,53 +38,6 @@ def decode_heatmap_b64(data: str, size: int = 64) -> np.ndarray:
     return raw.reshape(size, size).astype(np.float32) / 255.0
 
 
-def _box_iou(a, b) -> float:
-    ix0 = max(a[0], b[0])
-    iy0 = max(a[1], b[1])
-    ix1 = min(a[2], b[2])
-    iy1 = min(a[3], b[3])
-    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
-    if inter <= 0.0:
-        return 0.0
-    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
-    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
-    denom = area_a + area_b - inter
-    return float(inter / denom) if denom > 0.0 else 0.0
-
-
-def assign_track_ids(
-    prev_boxes: list[list[float]],
-    prev_ids: list[int],
-    cur_boxes: list[list[float]],
-    next_id: int,
-    iou_threshold: float = 0.25,
-) -> tuple[list[int], int]:
-    """Match current boxes to previous boxes by greedy IoU for stable track colors."""
-    if not cur_boxes:
-        return [], next_id
-    assigned = [-1] * len(cur_boxes)
-    if prev_boxes:
-        pairs = []
-        for ci, cb in enumerate(cur_boxes):
-            for pi, pb in enumerate(prev_boxes):
-                iou = _box_iou(cb, pb)
-                if iou >= iou_threshold:
-                    pairs.append((iou, ci, pi))
-        pairs.sort(reverse=True)
-        used_c, used_p = set(), set()
-        for _iou, ci, pi in pairs:
-            if ci in used_c or pi in used_p:
-                continue
-            assigned[ci] = prev_ids[pi]
-            used_c.add(ci)
-            used_p.add(pi)
-    for ci, tid in enumerate(assigned):
-        if tid == -1:
-            assigned[ci] = next_id
-            next_id += 1
-    return assigned, next_id
-
-
 def _default_model_builder(backbone_name: str, inout: bool, existing_backbone=None):
     if existing_backbone is not None:
         model = GazeLLE(existing_backbone, inout=inout)
@@ -88,15 +46,51 @@ def _default_model_builder(backbone_name: str, inout: bool, existing_backbone=No
     return build_gazelle(backbone_name, inout=inout)
 
 
-def _peak_xy(hm: torch.Tensor) -> list[float]:
-    h, w = hm.shape[0], hm.shape[1]
-    peak_idx = int(hm.flatten().argmax().item())
+def _peak_xy(hm) -> list[float]:
+    arr = hm.detach().float().cpu().numpy() if isinstance(hm, torch.Tensor) else np.asarray(hm)
+    h, w = arr.shape[0], arr.shape[1]
+    peak_idx = int(arr.reshape(-1).argmax())
     py, px = divmod(peak_idx, w)
     return [round(px / float(w), 4), round(py / float(h), 4)]
 
 
+def _prob_to_logit(p: np.ndarray) -> np.ndarray:
+    c = np.clip(np.asarray(p, dtype=np.float32), 1e-5, 1.0 - 1e-5)
+    return np.log(c / (1.0 - c)).astype(np.float32)
+
+
+def _compute_video_smoothness(frames: list[dict]) -> dict[str, float | None]:
+    """Compute mean frame-to-frame gaze jump and In/Out class flip rate on tracked frames."""
+    last_pos: dict[int, tuple[int, list[float]]] = {}
+    last_io: dict[int, tuple[int, bool]] = {}
+    jumps = []
+    flips = 0
+    pairs = 0
+    for idx, fr in enumerate(frames):
+        tids = fr.get("track_ids") or []
+        peaks = fr.get("peaks") or []
+        ios = fr.get("inout_scores")
+        for j, tid in enumerate(tids):
+            if j < len(peaks):
+                if tid in last_pos and idx - last_pos[tid][0] <= 2:
+                    p0, p1 = last_pos[tid][1], peaks[j]
+                    jumps.append(float(np.hypot(p1[0] - p0[0], p1[1] - p0[1])))
+                last_pos[tid] = (idx, peaks[j])
+            if ios is not None and j < len(ios):
+                cur_in = bool(ios[j] >= 0.5)
+                if tid in last_io and idx - last_io[tid][0] <= 2:
+                    pairs += 1
+                    if cur_in != last_io[tid][1]:
+                        flips += 1
+                last_io[tid] = (idx, cur_in)
+    return {
+        "gaze_jitter": round(float(np.mean(jumps)), 4) if jumps else None,
+        "inout_flip_rate": round(float(flips / pairs), 4) if pairs else None,
+    }
+
+
 class InferenceEngine:
-    """Thread-safe single-GPU-slot manager for Gaze-LLE inference and MTCNN detection."""
+    """Thread-safe single-GPU-slot manager for Gaze-LLE inference, PCD, UWTF, and MTCNN."""
 
     def __init__(
         self,
@@ -104,20 +98,27 @@ class InferenceEngine:
         device: torch.device | None = None,
         model_builder=None,
         detector_fn=None,
+        gpu_enabled: bool = True,
     ):
         self.presets = list(presets)
         self._presets_by_id = {p.id: p for p in self.presets}
-        self.device = (
-            device
-            if device is not None
-            else torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        )
-        self.amp_dtype, _ = resolve_precision("bf16", self.device)
-        if self.device.type == "cuda":
-            torch.backends.cuda.matmul.allow_tf32 = True
-            self.device_label = f"CUDA · {torch.cuda.get_device_name(self.device)}"
+        self.gpu_enabled = bool(gpu_enabled)
+        if not self.gpu_enabled:
+            self.device = torch.device("cpu")
+            self.amp_dtype = None
+            self.device_label = "CPU · offline replay mode"
         else:
-            self.device_label = "CPU"
+            self.device = (
+                device
+                if device is not None
+                else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            )
+            self.amp_dtype, _ = resolve_precision("bf16", self.device)
+            if self.device.type == "cuda":
+                torch.backends.cuda.matmul.allow_tf32 = True
+                self.device_label = f"CUDA · {torch.cuda.get_device_name(self.device)}"
+            else:
+                self.device_label = "CPU"
 
         self._model_builder = model_builder or _default_model_builder
         self._detector_fn = detector_fn
@@ -239,66 +240,118 @@ class InferenceEngine:
         boxes: list[list[float]],
         model_id: str,
         disable_head_prompt: bool = False,
+        pcd_gamma: float = 0.0,
+        return_raw_logits: bool = False,
     ) -> dict:
         model, transform, preset = self._ensure_model_unlocked(model_id)
+        gamma = float(pcd_gamma) if not disable_head_prompt else 0.0
         if not boxes:
-            return {
+            res = {
                 "model_id": preset.id,
                 "backbone": preset.backbone,
                 "inout": preset.inout,
                 "featmap_size": list(preset.featmap_size),
                 "trainable_params": self._active_trainable_params,
+                "pcd_gamma": round(gamma, 3),
                 "boxes": [],
                 "peaks": [],
                 "inout_scores": [] if preset.inout else None,
+                "entropies": [],
+                "peak_confs": [],
                 "heatmaps_b64": [],
                 "infer_ms": 0.0,
             }
+            if return_raw_logits:
+                res["_hm_logits"] = np.zeros((0, 64, 64), dtype=np.float32)
+                res["_io_logits"] = np.zeros((0,), dtype=np.float32) if preset.inout else None
+            return res
 
         img_tensor = transform(pil_image).unsqueeze(0).to(self.device)
         box_tuples = [[tuple(float(v) for v in b) for b in boxes]]
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         t0 = time.perf_counter()
-        if self.amp_dtype is not None and self.device.type == "cuda":
-            with torch.amp.autocast("cuda", dtype=self.amp_dtype):
+
+        use_pcd = abs(gamma) > 1e-6 and isinstance(model, GazeLLE)
+        use_amp = self.amp_dtype is not None and self.device.type == "cuda"
+        hm_logits_np = None
+        io_logits_np = None
+
+        if use_pcd:
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=self.amp_dtype):
+                    scene = model.backbone(img_tensor)
+                    cond_l, io_l = forward_logits(model, img_tensor, box_tuples, scene_feat=scene)
+                    sal_l, _ = forward_logits(
+                        model, img_tensor, [[None]], disable_head_prompt=True, scene_feat=scene
+                    )
+            else:
+                scene = model.backbone(img_tensor)
+                cond_l, io_l = forward_logits(model, img_tensor, box_tuples, scene_feat=scene)
+                sal_l, _ = forward_logits(
+                    model, img_tensor, [[None]], disable_head_prompt=True, scene_feat=scene
+                )
+            comb_l = cond_l.float() + gamma * (cond_l.float() - sal_l.float())
+            hms = torch.sigmoid(comb_l).cpu()
+            hm_logits_np = comb_l.cpu().numpy()
+            if io_l is not None:
+                io_logits_np = io_l.float().cpu().numpy()
+                io_probs = torch.sigmoid(io_l.float()).cpu().tolist()
+            else:
+                io_probs = None
+        else:
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=self.amp_dtype):
+                    hm_out, io_out = model(
+                        img_tensor,
+                        box_tuples,
+                        disable_head_prompt=disable_head_prompt,
+                        return_inout=True,
+                    )
+            else:
                 hm_out, io_out = model(
                     img_tensor,
                     box_tuples,
                     disable_head_prompt=disable_head_prompt,
                     return_inout=True,
                 )
-        else:
-            hm_out, io_out = model(
-                img_tensor,
-                box_tuples,
-                disable_head_prompt=disable_head_prompt,
-                return_inout=True,
-            )
+            hms = hm_out[0].float().cpu()
+            io_probs = io_out[0].float().cpu().tolist() if io_out is not None else None
+            if return_raw_logits:
+                hm_logits_np = _prob_to_logit(hms.numpy())
+                io_logits_np = (
+                    _prob_to_logit(np.asarray(io_probs, dtype=np.float32))
+                    if io_probs is not None
+                    else None
+                )
+
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         infer_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-        hms = hm_out[0].float().cpu()
+        unc = batch_heatmap_uncertainty(hms)
         peaks = [_peak_xy(hms[i]) for i in range(hms.shape[0])]
         heatmaps_b64 = [encode_heatmap_b64(hms[i]) for i in range(hms.shape[0])]
-        inout_scores = (
-            [round(float(v), 4) for v in io_out[0].float().cpu().tolist()]
-            if io_out is not None
-            else None
-        )
-        return {
+        inout_scores = [round(float(v), 4) for v in io_probs] if io_probs is not None else None
+        out = {
             "model_id": preset.id,
             "backbone": preset.backbone,
             "inout": preset.inout,
             "featmap_size": list(preset.featmap_size),
             "trainable_params": self._active_trainable_params,
+            "pcd_gamma": round(gamma, 3),
             "boxes": [[round(float(v), 5) for v in b] for b in boxes],
             "peaks": peaks,
             "inout_scores": inout_scores,
+            "entropies": [round(float(v), 4) for v in unc["entropy"]],
+            "peak_confs": [round(float(1.0 - v), 4) for v in unc["neg_peak"]],
             "heatmaps_b64": heatmaps_b64,
             "infer_ms": infer_ms,
         }
+        if return_raw_logits:
+            out["_hm_logits"] = hm_logits_np
+            out["_io_logits"] = io_logits_np
+        return out
 
     def predict(
         self,
@@ -306,9 +359,37 @@ class InferenceEngine:
         boxes: list[list[float]],
         model_id: str,
         disable_head_prompt: bool = False,
+        pcd_gamma: float = 0.0,
     ) -> dict:
         with self._lock:
-            return self._predict_unlocked(pil_image, boxes, model_id, disable_head_prompt)
+            return self._predict_unlocked(
+                pil_image, boxes, model_id, disable_head_prompt, pcd_gamma=pcd_gamma
+            )
+
+    def compare(
+        self,
+        pil_image: Image.Image,
+        boxes: list[list[float]],
+        left_cfg: dict,
+        right_cfg: dict,
+    ) -> dict:
+        """Run two model/prompt/PCD configs sequentially on the same image and boxes."""
+        with self._lock:
+            left = self._predict_unlocked(
+                pil_image,
+                boxes,
+                left_cfg["model_id"],
+                disable_head_prompt=bool(left_cfg.get("disable_head_prompt", False)),
+                pcd_gamma=float(left_cfg.get("pcd_gamma", 0.0)),
+            )
+            right = self._predict_unlocked(
+                pil_image,
+                boxes,
+                right_cfg["model_id"],
+                disable_head_prompt=bool(right_cfg.get("disable_head_prompt", False)),
+                pcd_gamma=float(right_cfg.get("pcd_gamma", 0.0)),
+            )
+        return {"left": left, "right": right}
 
     def detect_and_predict(
         self,
@@ -316,10 +397,19 @@ class InferenceEngine:
         model_id: str,
         disable_head_prompt: bool = False,
         max_detect_width: int = 640,
+        pcd_gamma: float = 0.0,
+        return_raw_logits: bool = False,
     ) -> dict:
         with self._lock:
             boxes, detect_ms = self._detect_unlocked(pil_image, max_width=max_detect_width)
-            res = self._predict_unlocked(pil_image, boxes, model_id, disable_head_prompt)
+            res = self._predict_unlocked(
+                pil_image,
+                boxes,
+                model_id,
+                disable_head_prompt,
+                pcd_gamma=pcd_gamma,
+                return_raw_logits=return_raw_logits,
+            )
             res["detect_ms"] = detect_ms
             res["total_ms"] = round(detect_ms + res["infer_ms"], 2)
             return res
@@ -330,6 +420,9 @@ class InferenceEngine:
         model_id: str,
         sample_fps: int = 6,
         disable_head_prompt: bool = False,
+        pcd_gamma: float = 0.0,
+        uwtf_window: int = 7,
+        uwtf_beta: float = 5.0,
         max_duration_sec: float = 30.0,
         max_frames: int = 180,
     ) -> dict:
@@ -351,6 +444,9 @@ class InferenceEngine:
         stride = max(1, round(fps / float(sample_fps)))
         t0 = time.perf_counter()
         frames_out = []
+        track_store: dict[int, dict[str, list]] = defaultdict(
+            lambda: {"frame_pos": [], "head_pos": [], "sample_idx": [], "hm_logits": [], "io_logits": []}
+        )
         prev_boxes: list[list[float]] = []
         prev_ids: list[int] = []
         next_id = 0
@@ -366,8 +462,16 @@ class InferenceEngine:
                     pil_img = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
                     boxes, _ = self._detect_unlocked(pil_img, max_width=640)
                     track_ids, next_id = assign_track_ids(prev_boxes, prev_ids, boxes, next_id)
-                    pred = self._predict_unlocked(pil_img, boxes, model_id, disable_head_prompt)
+                    pred = self._predict_unlocked(
+                        pil_img,
+                        boxes,
+                        model_id,
+                        disable_head_prompt,
+                        pcd_gamma=pcd_gamma,
+                        return_raw_logits=True,
+                    )
                     last_meta = pred
+                    sample_i = len(frames_out)
                     frames_out.append(
                         {
                             "t": round(frame_idx / fps, 3),
@@ -375,24 +479,149 @@ class InferenceEngine:
                             "track_ids": track_ids,
                             "peaks": pred["peaks"],
                             "inout_scores": pred["inout_scores"],
+                            "entropies": pred["entropies"],
                             "heatmaps_b64": pred["heatmaps_b64"],
                         }
                     )
+                    hm_l = pred.get("_hm_logits")
+                    io_l = pred.get("_io_logits")
+                    for j, tid in enumerate(track_ids):
+                        rec = track_store[tid]
+                        rec["frame_pos"].append(sample_i)
+                        rec["head_pos"].append(j)
+                        rec["sample_idx"].append(sample_i)
+                        rec["hm_logits"].append(hm_l[j])
+                        if io_l is not None:
+                            rec["io_logits"].append(float(io_l[j]))
                     prev_boxes, prev_ids = pred["boxes"], track_ids
                 frame_idx += 1
 
         cap.release()
         if duration <= 0.0 and frame_idx > 0:
             duration = frame_idx / fps
+
+        # Build UWTF temporally filtered overlay frames alongside raw frames for instant Compare.
+        uwtf_frames = [
+            {
+                "t": fr["t"],
+                "boxes": fr["boxes"],
+                "track_ids": fr["track_ids"],
+                "peaks": list(fr["peaks"]),
+                "inout_scores": list(fr["inout_scores"]) if fr["inout_scores"] is not None else None,
+                "entropies": list(fr["entropies"]),
+                "heatmaps_b64": list(fr["heatmaps_b64"]),
+            }
+            for fr in frames_out
+        ]
+        for rec in track_store.values():
+            if len(rec["hm_logits"]) < 2:
+                continue
+            hl_arr = np.stack(rec["hm_logits"], axis=0)
+            il_arr = np.asarray(rec["io_logits"], dtype=np.float32) if rec["io_logits"] else None
+            fi_arr = np.asarray(rec["sample_idx"], dtype=np.int32)
+            filt_hm, filt_io = filter_track_window(
+                hl_arr,
+                il_arr,
+                fi_arr,
+                window=uwtf_window,
+                space="logit",
+                uncertainty="entropy",
+                beta=uwtf_beta,
+                max_gap=3,
+            )
+            unc_f = batch_heatmap_uncertainty(filt_hm)
+            for k, (fpos, hpos) in enumerate(zip(rec["frame_pos"], rec["head_pos"], strict=True)):
+                uwtf_frames[fpos]["peaks"][hpos] = _peak_xy(filt_hm[k])
+                uwtf_frames[fpos]["heatmaps_b64"][hpos] = encode_heatmap_b64(filt_hm[k])
+                uwtf_frames[fpos]["entropies"][hpos] = round(float(unc_f["entropy"][k]), 4)
+                if filt_io is not None and uwtf_frames[fpos]["inout_scores"] is not None:
+                    uwtf_frames[fpos]["inout_scores"][hpos] = round(float(filt_io[k]), 4)
+
+        raw_smooth = _compute_video_smoothness(frames_out)
+        uwtf_smooth = _compute_video_smoothness(uwtf_frames)
+
         return {
             "duration_sec": round(duration, 2),
             "width": width,
             "height": height,
             "sample_fps": sample_fps,
             "model_id": model_id,
+            "pcd_gamma": round(float(pcd_gamma), 3),
             "inout": bool(last_meta["inout"]) if last_meta else False,
             "backbone": last_meta["backbone"] if last_meta else "",
             "trainable_params": last_meta["trainable_params"] if last_meta else 0,
             "process_sec": round(time.perf_counter() - t0, 2),
+            "raw_metrics": raw_smooth,
+            "uwtf_metrics": uwtf_smooth,
             "frames": frames_out,
+            "uwtf_frames": uwtf_frames,
         }
+
+
+class OnlineCausalSmoother:
+    """Per-track online causal UWTF smoother for live WebSocket webcam frames."""
+
+    def __init__(self, alpha: float = 0.45, beta: float = 5.0):
+        self.alpha = float(alpha)
+        self.beta = float(beta)
+        self._state: dict[int, dict] = {}
+        self._step = 0
+
+    def reset(self):
+        self._state.clear()
+        self._step = 0
+
+    def update(self, track_ids: list[int], hm_logits: np.ndarray, io_logits: np.ndarray | None):
+        self._step += 1
+        out_hm = []
+        out_io = [] if io_logits is not None else None
+        active = set(track_ids)
+        # Drop stale tracks that disappeared for > 15 frames
+        for tid in [k for k, v in self._state.items() if k not in active and self._step - v["last"] > 15]:
+            del self._state[tid]
+
+        for j, tid in enumerate(track_ids):
+            hl = np.asarray(hm_logits[j], dtype=np.float32)
+            il = float(io_logits[j]) if io_logits is not None else None
+            st = self._state.get(tid)
+            if st is None or self._step - st["last"] > 4:
+                hm_p, io_p = filter_track_causal(
+                    hl[None],
+                    None if il is None else np.array([il], dtype=np.float32),
+                    np.array([self._step], dtype=np.int32),
+                    alpha=self.alpha,
+                    space="logit",
+                    uncertainty="entropy",
+                    beta=self.beta,
+                )
+                prob = hm_p[0]
+                u = float(batch_heatmap_uncertainty(prob)["entropy"][0])
+                w = float(np.exp(-self.beta * u))
+                self._state[tid] = {
+                    "last": self._step,
+                    "w": w,
+                    "s": w * hl,
+                    "w_io": 1.0 if il is not None else 0.0,
+                    "s_io": il if il is not None else 0.0,
+                }
+                out_hm.append(prob)
+                if out_io is not None:
+                    out_io.append(float(io_p[0]))
+            else:
+                raw_p = 1.0 / (1.0 + np.exp(-np.clip(hl, -30.0, 30.0)))
+                u = float(batch_heatmap_uncertainty(raw_p)["entropy"][0])
+                w = float(np.exp(-self.beta * u))
+                st["w"] = (1.0 - self.alpha) * st["w"] + self.alpha * w
+                st["s"] = (1.0 - self.alpha) * st["s"] + self.alpha * w * hl
+                st["last"] = self._step
+                filt_l = st["s"] / max(st["w"], 1e-12)
+                out_hm.append((1.0 / (1.0 + np.exp(-np.clip(filt_l, -30.0, 30.0)))).astype(np.float32))
+                if il is not None and out_io is not None:
+                    raw_io = 1.0 / (1.0 + np.exp(-np.clip(il, -30.0, 30.0)))
+                    h_io = -(raw_io * np.log(raw_io + 1e-12) + (1.0 - raw_io) * np.log(1.0 - raw_io + 1e-12)) / np.log(2.0)
+                    w_io = float(np.exp(-self.beta * h_io))
+                    st["w_io"] = (1.0 - self.alpha) * st["w_io"] + self.alpha * w_io
+                    st["s_io"] = (1.0 - self.alpha) * st["s_io"] + self.alpha * w_io * il
+                    fio = st["s_io"] / max(st["w_io"], 1e-12)
+                    out_io.append(float(1.0 / (1.0 + np.exp(-np.clip(fio, -30.0, 30.0)))))
+        return out_hm, out_io

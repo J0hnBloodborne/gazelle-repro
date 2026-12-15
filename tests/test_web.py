@@ -268,6 +268,38 @@ def test_static_frontend_assets_served(tmp_path: Path):
     r_index = client.get("/")
     assert r_index.status_code == 200
     assert "Gaze-LLE Studio" in r_index.text
-    for asset in ("styles.css", "colormap.js", "canvas.js", "app.js"):
+    for asset in ("styles.css", "colormap.js", "canvas.js", "charts.js", "app.js"):
         r = client.get(f"/static/{asset}")
         assert r.status_code == 200 and len(r.text) > 100
+
+
+def test_compare_pcd_uwtf_and_offline_mode(tmp_path: Path):
+    app = _make_test_app(tmp_path)
+    client = TestClient(app)
+    img_bytes = _jpeg_bytes()
+
+    r_cmp = client.post(
+        "/api/compare",
+        files={"image": ("a.jpg", img_bytes, "image/jpeg")},
+        data={
+            "boxes": json.dumps([[0.15, 0.2, 0.35, 0.45]]),
+            "left_model_id": "vitb_vat",
+            "left_pcd_gamma": "0.0",
+            "right_model_id": "vitb_vat",
+            "right_pcd_gamma": "1.5",
+        },
+    )
+    assert r_cmp.status_code == 200
+    body = r_cmp.json()
+    assert body["left"]["pcd_gamma"] == 0.0
+    assert body["right"]["pcd_gamma"] == 1.5
+    assert len(body["left"]["entropies"]) == 1
+    assert len(body["right"]["heatmaps_b64"]) == 1
+
+    # Offline --no-gpu app disables live inference cleanly with HTTP 503
+    off_app = create_app(engine=None, root=tmp_path, gpu_enabled=False)
+    off_client = TestClient(off_app)
+    assert off_client.get("/api/models").json()["gpu_mode"] is False
+    assert off_client.post("/api/detect", files={"image": ("a.jpg", img_bytes, "image/jpeg")}).status_code == 503
+    assert off_client.post("/api/compare", files={"image": ("a.jpg", img_bytes, "image/jpeg")}).status_code == 503
+    assert off_client.get("/api/replays/..%2Fsecret").status_code in (400, 404)

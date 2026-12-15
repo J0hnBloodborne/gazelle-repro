@@ -1,4 +1,6 @@
-"""FastAPI application factory and WebSocket webcam endpoint for Gaze-LLE Studio."""
+"""FastAPI application factory, Compare/Results/Replay routes, and WebSocket webcam endpoint."""
+
+from __future__ import annotations
 
 import base64
 import io
@@ -16,13 +18,28 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
-from gazelle.web.inference import InferenceEngine, assign_track_ids
-from gazelle.web.registry import default_model_id, discover_models, discover_samples
+from gazelle.temporal import assign_track_ids
+from gazelle.web.inference import (
+    InferenceEngine,
+    OnlineCausalSmoother,
+    _peak_xy,
+    encode_heatmap_b64,
+)
+from gazelle.web.registry import (
+    STORY_PRESETS,
+    default_model_id,
+    discover_models,
+    discover_replays,
+    discover_samples,
+)
+from gazelle.web.snapshot import build_results_snapshot
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_RETAINED_VIDEO_JOBS = 5
 JOB_ID_RE = re.compile(r"^[a-f0-9]{12}$")
+REPLAY_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
+MEDIA_NAME_RE = re.compile(r"^[a-z0-9_.-]{1,80}$")
 ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov"}
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -35,6 +52,31 @@ def _open_image_bytes(raw: bytes) -> Image.Image:
             return im.convert("RGB")
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}") from exc
+
+
+def _parse_boxes_json(boxes: str) -> list[list[float]]:
+    try:
+        parsed = json.loads(boxes)
+        if not isinstance(parsed, list):
+            raise ValueError("boxes must be a JSON list")
+        for b in parsed:
+            if not isinstance(b, list) or len(b) != 4:
+                raise ValueError("each box must have 4 normalized floats")
+        return [[float(v) for v in b] for b in parsed]
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid boxes payload: {exc}") from exc
+
+
+def _parse_bool(val: str) -> bool:
+    return val.strip().lower() in ("1", "true", "yes")
+
+
+def _parse_gamma(val: str) -> float:
+    try:
+        g = float(val)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid pcd_gamma: {val}") from exc
+    return max(-1.0, min(3.0, g))
 
 
 def _prune_tmp_jobs(tmp_root: Path):
@@ -107,12 +149,16 @@ def create_app(
     engine: InferenceEngine | None = None,
     root: Path = Path("."),
     default_model: str | None = None,
+    gpu_enabled: bool = True,
 ) -> FastAPI:
-    """Create the Gaze-LLE Studio FastAPI app with an optional injected engine."""
+    """Create the Gaze-LLE Studio FastAPI app with optional injected engine or offline mode."""
     root = Path(root)
     presets = engine.presets if engine is not None else discover_models(root)
     if engine is None:
-        engine = InferenceEngine(presets=presets)
+        engine = InferenceEngine(presets=presets, gpu_enabled=gpu_enabled)
+    else:
+        gpu_enabled = getattr(engine, "gpu_enabled", True)
+
     samples = discover_samples(root)
     samples_by_id = {s.id: s for s in samples}
     initial_model_id = (
@@ -126,6 +172,13 @@ def create_app(
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    def _require_live():
+        if not gpu_enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Live inference is disabled in --no-gpu offline replay mode",
+            )
+
     @app.get("/", response_class=HTMLResponse)
     def index():
         idx = STATIC_DIR / "index.html"
@@ -137,10 +190,52 @@ def create_app(
     def get_models():
         return {
             "device": engine.device_label,
+            "gpu_mode": gpu_enabled,
             "active_model_id": engine.active_model_id or initial_model_id,
             "models": [p.to_public_dict() for p in presets],
             "samples": [s.to_public_dict() for s in samples],
+            "story_presets": STORY_PRESETS,
+            "replays": discover_replays(STATIC_DIR),
         }
+
+    @app.get("/api/results")
+    def get_results():
+        live = build_results_snapshot(root / "runs")
+        if live is not None and live.get("gazefollow_core"):
+            live["source"] = "live_runs"
+            return live
+        snap = STATIC_DIR / "results_snapshot.json"
+        if snap.is_file():
+            payload = json.loads(snap.read_text(encoding="utf-8"))
+            payload["source"] = "snapshot"
+            return payload
+        raise HTTPException(status_code=404, detail="No results snapshot available")
+
+    @app.get("/api/replays/{replay_id}")
+    def get_replay(replay_id: str):
+        if not REPLAY_ID_RE.match(replay_id):
+            raise HTTPException(status_code=400, detail="Invalid replay id")
+        target = STATIC_DIR / "replays" / f"{replay_id}.json"
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Replay not found")
+        return json.loads(target.read_text(encoding="utf-8"))
+
+    @app.get("/api/replays/media/{filename}")
+    def get_replay_media(filename: str):
+        if not MEDIA_NAME_RE.match(filename) or ".." in filename:
+            raise HTTPException(status_code=400, detail="Invalid media filename")
+        target = STATIC_DIR / "replays" / "media" / filename
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Replay media not found")
+        ext = target.suffix.lower()
+        media_type = (
+            "video/mp4"
+            if ext == ".mp4"
+            else "image/png"
+            if ext == ".png"
+            else "image/jpeg"
+        )
+        return FileResponse(target, media_type=media_type)
 
     @app.get("/api/samples/{sample_id}")
     def get_sample(sample_id: str):
@@ -151,6 +246,7 @@ def create_app(
 
     @app.post("/api/detect")
     async def detect(image: Annotated[UploadFile, File()]):
+        _require_live()
         raw = await image.read()
         pil_img = _open_image_bytes(raw)
         boxes, detect_ms = await run_in_threadpool(engine.detect, pil_img)
@@ -167,36 +263,70 @@ def create_app(
         boxes: Annotated[str, Form()] = "[]",
         model_id: Annotated[str, Form()] = "",
         disable_head_prompt: Annotated[str, Form()] = "false",
+        pcd_gamma: Annotated[str, Form()] = "0.0",
     ):
+        _require_live()
         raw = await image.read()
         pil_img = _open_image_bytes(raw)
-        try:
-            parsed_boxes = json.loads(boxes)
-            if not isinstance(parsed_boxes, list):
-                raise ValueError("boxes must be a JSON list")
-            for b in parsed_boxes:
-                if not isinstance(b, list) or len(b) != 4:
-                    raise ValueError("each box must have 4 normalized floats")
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid boxes payload: {exc}") from exc
-
+        parsed_boxes = _parse_boxes_json(boxes)
         chosen_model = model_id or engine.active_model_id or initial_model_id
         if not chosen_model:
             raise HTTPException(status_code=400, detail="No model checkpoint available")
-        disable_prompt = disable_head_prompt.strip().lower() in ("1", "true", "yes")
+        disable_prompt = _parse_bool(disable_head_prompt)
+        gamma = _parse_gamma(pcd_gamma)
         try:
             return await run_in_threadpool(
-                engine.predict, pil_img, parsed_boxes, chosen_model, disable_prompt
+                engine.predict, pil_img, parsed_boxes, chosen_model, disable_prompt, gamma
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/compare")
+    async def compare(
+        image: Annotated[UploadFile, File()],
+        boxes: Annotated[str, Form()] = "[]",
+        left_model_id: Annotated[str, Form()] = "",
+        left_disable_prompt: Annotated[str, Form()] = "false",
+        left_pcd_gamma: Annotated[str, Form()] = "0.0",
+        right_model_id: Annotated[str, Form()] = "",
+        right_disable_prompt: Annotated[str, Form()] = "false",
+        right_pcd_gamma: Annotated[str, Form()] = "0.0",
+    ):
+        _require_live()
+        raw = await image.read()
+        pil_img = _open_image_bytes(raw)
+        parsed_boxes = _parse_boxes_json(boxes)
+        fallback = engine.active_model_id or initial_model_id
+        l_mid = left_model_id or fallback
+        r_mid = right_model_id or fallback
+        if not l_mid or not r_mid:
+            raise HTTPException(status_code=400, detail="No model checkpoint available")
+        left_cfg = {
+            "model_id": l_mid,
+            "disable_head_prompt": _parse_bool(left_disable_prompt),
+            "pcd_gamma": _parse_gamma(left_pcd_gamma),
+        }
+        right_cfg = {
+            "model_id": r_mid,
+            "disable_head_prompt": _parse_bool(right_disable_prompt),
+            "pcd_gamma": _parse_gamma(right_pcd_gamma),
+        }
+        try:
+            return await run_in_threadpool(engine.compare, pil_img, parsed_boxes, left_cfg, right_cfg)
         except KeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.websocket("/ws/webcam")
     async def ws_webcam(websocket: WebSocket):
         await websocket.accept()
+        if not gpu_enabled:
+            await websocket.send_json({"error": "Webcam inference disabled in --no-gpu mode"})
+            await websocket.close()
+            return
         prev_boxes: list[list[float]] = []
         prev_ids: list[int] = []
         next_id = 0
+        smoother = OnlineCausalSmoother(alpha=0.45, beta=5.0)
         try:
             while True:
                 msg = await websocket.receive_json()
@@ -211,9 +341,17 @@ def create_app(
 
                 chosen_model = msg.get("model_id") or engine.active_model_id or initial_model_id
                 disable_prompt = bool(msg.get("disable_head_prompt", False))
+                gamma = float(msg.get("pcd_gamma", 0.0))
+                use_uwtf = bool(msg.get("causal_uwtf", False))
                 try:
                     res = await run_in_threadpool(
-                        engine.detect_and_predict, pil_img, chosen_model, disable_prompt
+                        engine.detect_and_predict,
+                        pil_img,
+                        chosen_model,
+                        disable_prompt,
+                        640,
+                        gamma,
+                        use_uwtf,
                     )
                 except Exception as exc:
                     await websocket.send_json({"error": str(exc)})
@@ -221,6 +359,16 @@ def create_app(
 
                 track_ids, next_id = assign_track_ids(prev_boxes, prev_ids, res["boxes"], next_id)
                 prev_boxes, prev_ids = res["boxes"], track_ids
+                hm_l = res.pop("_hm_logits", None)
+                io_l = res.pop("_io_logits", None)
+                if use_uwtf and hm_l is not None and len(track_ids) > 0:
+                    filt_hms, filt_ios = smoother.update(track_ids, hm_l, io_l)
+                    res["peaks"] = [_peak_xy(h) for h in filt_hms]
+                    res["heatmaps_b64"] = [encode_heatmap_b64(h) for h in filt_hms]
+                    if filt_ios is not None:
+                        res["inout_scores"] = [round(float(v), 4) for v in filt_ios]
+                elif not use_uwtf:
+                    smoother.reset()
                 res["track_ids"] = track_ids
                 await websocket.send_json(res)
         except WebSocketDisconnect:
@@ -232,7 +380,9 @@ def create_app(
         model_id: Annotated[str, Form()] = "",
         sample_fps: Annotated[int, Form()] = 6,
         disable_head_prompt: Annotated[str, Form()] = "false",
+        pcd_gamma: Annotated[str, Form()] = "0.0",
     ):
+        _require_live()
         ext = Path(video.filename or "clip.mp4").suffix.lower() or ".mp4"
         if ext not in ALLOWED_VIDEO_EXTS:
             raise HTTPException(
@@ -251,7 +401,8 @@ def create_app(
         job_dir.mkdir(parents=True, exist_ok=True)
         src_path = job_dir / f"input{ext}"
         src_path.write_bytes(raw)
-        disable_prompt = disable_head_prompt.strip().lower() in ("1", "true", "yes")
+        disable_prompt = _parse_bool(disable_head_prompt)
+        gamma = _parse_gamma(pcd_gamma)
 
         try:
             result = await run_in_threadpool(
@@ -260,6 +411,7 @@ def create_app(
                 chosen_model,
                 sample_fps,
                 disable_prompt,
+                gamma,
             )
         except (ValueError, KeyError) as exc:
             shutil.rmtree(job_dir, ignore_errors=True)
