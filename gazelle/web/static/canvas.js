@@ -24,10 +24,12 @@ export class GazeStage {
     this.peaks = []; // [[gx, gy], ...]
     this.inoutScores = null; // [0.95, ...] or null
     this.heatmapsB64 = []; // [base64, ...]
+    this.gtGaze = []; // [[gx, gy], ...] optional ground-truth gaze targets
 
     this.options = {
       showHeatmap: true,
       showVectors: true,
+      showGt: true,
       opacity: 0.65,
     };
 
@@ -87,6 +89,11 @@ export class GazeStage {
     if (this.pinnedSoloIndex >= this.boxes.length) this.pinnedSoloIndex = -1;
     if (this.hoveredIndex >= this.boxes.length) this.hoveredIndex = -1;
     this._cachedHeatmapKey = "";
+    this.render();
+  }
+
+  setGroundTruth(gtGaze = []) {
+    this.gtGaze = (gtGaze || []).map((g) => (Array.isArray(g) && g.length === 2 ? [g[0], g[1]] : null));
     this.render();
   }
 
@@ -533,7 +540,7 @@ export class GazeStage {
 
       // Compact person label tag
       const tag = isOut ? `P${tid + 1} OUT` : `P${tid + 1}`;
-      ctx.font = `500 ${11 * dpr}px "IBM Plex Mono", Consolas, monospace`;
+      ctx.font = `500 ${11 * dpr}px "Cascadia Mono", Consolas, ui-monospace, monospace`;
       const tw = ctx.measureText(tag).width;
       const padX = 5 * dpr;
       const th = 16 * dpr;
@@ -542,6 +549,48 @@ export class GazeStage {
       ctx.fillRect(x0, ty, tw + padX * 2, th);
       ctx.fillStyle = isOut ? "#F87171" : color;
       ctx.fillText(tag, x0 + padX, ty + 12 * dpr);
+
+      // Optional ground-truth target crosshair + dotted error segment to predicted peak
+      if (this.options.showGt && this.gtGaze[i] && Array.isArray(this.gtGaze[i])) {
+        const tx = mrect.x + this.gtGaze[i][0] * mrect.w;
+        const ty = mrect.y + this.gtGaze[i][1] * mrect.h;
+        ctx.save();
+        if (this.peaks[i]) {
+          const px = mrect.x + this.peaks[i][0] * mrect.w;
+          const py = mrect.y + this.peaks[i][1] * mrect.h;
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+          ctx.lineWidth = 1.6 * dpr;
+          ctx.setLineDash([4 * dpr, 3 * dpr]);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r = 7 * dpr;
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.lineWidth = 4 * dpr;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "#10B981";
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.moveTo(tx - r - 3 * dpr, ty);
+        ctx.lineTo(tx + r + 3 * dpr, ty);
+        ctx.moveTo(tx, ty - r - 3 * dpr);
+        ctx.lineTo(tx, ty + r + 3 * dpr);
+        ctx.stroke();
+        ctx.font = `600 ${10 * dpr}px "Cascadia Mono", Consolas, ui-monospace, monospace`;
+        const gtTag = "GT";
+        const gtw = ctx.measureText(gtTag).width;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fillRect(tx + r + 4 * dpr, ty - 8 * dpr, gtw + 8 * dpr, 15 * dpr);
+        ctx.fillStyle = "#34D399";
+        ctx.fillText(gtTag, tx + r + 8 * dpr, ty + 3 * dpr);
+        ctx.restore();
+      }
 
       ctx.restore();
     }
@@ -560,6 +609,48 @@ export class GazeStage {
       ctx.strokeRect(rx, ry, rw, rh);
       ctx.fillStyle = "rgba(29, 92, 214, 0.18)";
       ctx.fillRect(rx, ry, rw, rh);
+      // Optional ground-truth target crosshair + dotted error segment to predicted peak
+      if (this.options.showGt && this.gtGaze[i] && Array.isArray(this.gtGaze[i])) {
+        const tx = mrect.x + this.gtGaze[i][0] * mrect.w;
+        const ty = mrect.y + this.gtGaze[i][1] * mrect.h;
+        ctx.save();
+        if (this.peaks[i]) {
+          const px = mrect.x + this.peaks[i][0] * mrect.w;
+          const py = mrect.y + this.peaks[i][1] * mrect.h;
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+          ctx.lineWidth = 1.6 * dpr;
+          ctx.setLineDash([4 * dpr, 3 * dpr]);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r = 7 * dpr;
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.lineWidth = 4 * dpr;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "#10B981";
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.moveTo(tx - r - 3 * dpr, ty);
+        ctx.lineTo(tx + r + 3 * dpr, ty);
+        ctx.moveTo(tx, ty - r - 3 * dpr);
+        ctx.lineTo(tx, ty + r + 3 * dpr);
+        ctx.stroke();
+        ctx.font = `600 ${10 * dpr}px "Cascadia Mono", Consolas, ui-monospace, monospace`;
+        const gtTag = "GT";
+        const gtw = ctx.measureText(gtTag).width;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fillRect(tx + r + 4 * dpr, ty - 8 * dpr, gtw + 8 * dpr, 15 * dpr);
+        ctx.fillStyle = "#34D399";
+        ctx.fillText(gtTag, tx + r + 8 * dpr, ty + 3 * dpr);
+        ctx.restore();
+      }
+
       ctx.restore();
     }
   }

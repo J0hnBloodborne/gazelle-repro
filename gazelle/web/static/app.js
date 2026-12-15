@@ -1,117 +1,200 @@
-// Gaze-LLE Studio frontend controller: Image Studio, Live Webcam, and Short Video modes.
+// Gaze-LLE Studio v2 client controller: Workbench Compare/Single, Video UWTF, Webcam, and Results.
 
 import { GazeStage } from "./canvas.js";
 import { trackColor } from "./colormap.js";
+import {
+  renderCoreBackbones,
+  renderDiagnosticsFurtherWork,
+  renderEfficiency,
+  renderRobustness,
+  renderSecondaryTransfer,
+} from "./charts.js";
+
+const $ = (id) => document.getElementById(id);
 
 const els = {
-  modeTabs: [...document.querySelectorAll(".mode-tab")],
-  modelSelect: document.getElementById("modelSelect"),
-  modelStatus: document.getElementById("modelStatus"),
-  devicePill: document.getElementById("devicePill"),
-  stageWell: document.getElementById("stageWell"),
-  stageCanvas: document.getElementById("stageCanvas"),
-  webcamVideo: document.getElementById("webcamVideo"),
-  clipVideo: document.getElementById("clipVideo"),
-  emptyPrompt: document.getElementById("emptyPrompt"),
-  stageBanner: document.getElementById("stageBanner"),
-  stageBannerText: document.getElementById("stageBannerText"),
-  stageBannerAction: document.getElementById("stageBannerAction"),
-  stageBannerClose: document.getElementById("stageBannerClose"),
+  navTabs: [...document.querySelectorAll(".nav-tab")],
+  views: {
+    workbench: $("view-workbench"),
+    video: $("view-video"),
+    webcam: $("view-webcam"),
+    results: $("view-results"),
+  },
+  devicePill: $("devicePill"),
+  devicePillText: $("devicePillText"),
 
-  imageBar: document.getElementById("imageBar"),
-  imageUpload: document.getElementById("imageUpload"),
-  sampleSelect: document.getElementById("sampleSelect"),
-  detectBtn: document.getElementById("detectBtn"),
-  clearBoxesBtn: document.getElementById("clearBoxesBtn"),
-  exportImageBtn: document.getElementById("exportImageBtn"),
-  imageTelemetry: document.getElementById("imageTelemetry"),
+  // Workbench
+  wbModeBtns: [...document.querySelectorAll("[data-wb-mode]")],
+  sampleSelect: $("sampleSelect"),
+  imageUpload: $("imageUpload"),
+  detectBtn: $("detectBtn"),
+  clearBoxesBtn: $("clearBoxesBtn"),
+  presetList: $("presetList"),
+  leftCtrlHeading: $("leftCtrlHeading"),
+  rightCtrlSection: $("rightCtrlSection"),
+  leftModelSelect: $("leftModelSelect"),
+  leftPromptToggle: $("leftPromptToggle"),
+  leftGammaSlider: $("leftGammaSlider"),
+  leftGammaVal: $("leftGammaVal"),
+  rightModelSelect: $("rightModelSelect"),
+  rightPromptToggle: $("rightPromptToggle"),
+  rightGammaSlider: $("rightGammaSlider"),
+  rightGammaVal: $("rightGammaVal"),
+  vectorsToggle: $("vectorsToggle"),
+  heatmapToggle: $("heatmapToggle"),
+  gtToggle: $("gtToggle"),
+  opacitySlider: $("opacitySlider"),
+  opacityVal: $("opacityVal"),
+  peopleCount: $("peopleCount"),
+  drawBoxBtn: $("drawBoxBtn"),
+  peopleList: $("peopleList"),
+  wbSubtitle: $("wbSubtitle"),
+  wbTelemetry: $("wbTelemetry"),
+  exportImageBtn: $("exportImageBtn"),
+  stageBanner: $("stageBanner"),
+  stageBannerText: $("stageBannerText"),
+  stageBannerAction: $("stageBannerAction"),
+  stageBannerClose: $("stageBannerClose"),
+  panesGrid: $("panesGrid"),
+  paneLeft: $("paneLeft"),
+  paneRight: $("paneRight"),
+  paneLeftTitle: $("paneLeftTitle"),
+  paneLeftStats: $("paneLeftStats"),
+  paneRightTitle: $("paneRightTitle"),
+  paneRightStats: $("paneRightStats"),
+  canvasLeft: $("canvasLeft"),
+  canvasRight: $("canvasRight"),
+  wbInspector: $("wbInspector"),
 
-  webcamBar: document.getElementById("webcamBar"),
-  webcamToggleBtn: document.getElementById("webcamToggleBtn"),
-  freezeFrameBtn: document.getElementById("freezeFrameBtn"),
-  webcamHint: document.getElementById("webcamHint"),
-  webcamTelemetry: document.getElementById("webcamTelemetry"),
+  // Video
+  videoUpload: $("videoUpload"),
+  loadVideoReplayBtn: $("loadVideoReplayBtn"),
+  videoModelSelect: $("videoModelSelect"),
+  videoFpsSelect: $("videoFpsSelect"),
+  videoGammaInput: $("videoGammaInput"),
+  videoFilterBtns: [...document.querySelectorAll("[data-vfilt]")],
+  vidRawJitter: $("vidRawJitter"),
+  vidUwtfJitter: $("vidUwtfJitter"),
+  vidRawFlips: $("vidRawFlips"),
+  vidUwtfFlips: $("vidUwtfFlips"),
+  videoPeopleList: $("videoPeopleList"),
+  videoSubtitle: $("videoSubtitle"),
+  videoTelemetry: $("videoTelemetry"),
+  exportVideoFrameBtn: $("exportVideoFrameBtn"),
+  videoPanesGrid: $("videoPanesGrid"),
+  videoPanePrimaryTitle: $("videoPanePrimaryTitle"),
+  videoPanePrimaryStats: $("videoPanePrimaryStats"),
+  videoPaneSecondary: $("videoPaneSecondary"),
+  videoPaneSecondaryStats: $("videoPaneSecondaryStats"),
+  clipVideo: $("clipVideo"),
+  clipVideoRaw: $("clipVideoRaw"),
+  canvasVideo: $("canvasVideo"),
+  canvasVideoRaw: $("canvasVideoRaw"),
+  videoPlayBtn: $("videoPlayBtn"),
+  videoPrevBtn: $("videoPrevBtn"),
+  videoNextBtn: $("videoNextBtn"),
+  videoScrubber: $("videoScrubber"),
+  inoutStrip: $("inoutStrip"),
+  videoTimeReadout: $("videoTimeReadout"),
 
-  videoBar: document.getElementById("videoBar"),
-  videoUpload: document.getElementById("videoUpload"),
-  videoFpsSelect: document.getElementById("videoFpsSelect"),
-  videoPlayBtn: document.getElementById("videoPlayBtn"),
-  videoPrevBtn: document.getElementById("videoPrevBtn"),
-  videoNextBtn: document.getElementById("videoNextBtn"),
-  exportVideoFrameBtn: document.getElementById("exportVideoFrameBtn"),
-  videoTelemetry: document.getElementById("videoTelemetry"),
-  videoScrubber: document.getElementById("videoScrubber"),
-  inoutStrip: document.getElementById("inoutStrip"),
+  // Webcam
+  webcamToggleBtn: $("webcamToggleBtn"),
+  freezeFrameBtn: $("freezeFrameBtn"),
+  webcamModelSelect: $("webcamModelSelect"),
+  webcamUwtfToggle: $("webcamUwtfToggle"),
+  webcamPromptToggle: $("webcamPromptToggle"),
+  webcamGammaSlider: $("webcamGammaSlider"),
+  webcamGammaVal: $("webcamGammaVal"),
+  webcamHint: $("webcamHint"),
+  webcamPeopleList: $("webcamPeopleList"),
+  webcamTelemetry: $("webcamTelemetry"),
+  webcamPaneStats: $("webcamPaneStats"),
+  webcamVideo: $("webcamVideo"),
+  canvasWebcam: $("canvasWebcam"),
 
-  headPromptToggle: document.getElementById("headPromptToggle"),
-  vectorsToggle: document.getElementById("vectorsToggle"),
-  heatmapToggle: document.getElementById("heatmapToggle"),
-  opacitySlider: document.getElementById("opacitySlider"),
-  opacityValue: document.getElementById("opacityValue"),
-  drawBoxBtn: document.getElementById("drawBoxBtn"),
-  peopleCount: document.getElementById("peopleCount"),
-  peopleHint: document.getElementById("peopleHint"),
-  peopleList: document.getElementById("peopleList"),
-  metaBackbone: document.getElementById("metaBackbone"),
-  metaGrid: document.getElementById("metaGrid"),
-  metaParams: document.getElementById("metaParams"),
-  metaInout: document.getElementById("metaInout"),
+  // Results
+  subtabBtns: [...document.querySelectorAll(".subtab-btn")],
+  resultsSourceBadge: $("resultsSourceBadge"),
+  coreMetricBtns: [...document.querySelectorAll("#coreMetricToggle .seg-btn")],
+  secDsBtns: [...document.querySelectorAll("#secondaryDatasetToggle .seg-btn")],
+  robustMetricBtns: [...document.querySelectorAll("#robustMetricToggle .seg-btn")],
+  pcdMetricBtns: [...document.querySelectorAll("#pcdMetricToggle .seg-btn")],
 };
 
 const state = {
-  mode: "image",
+  tab: "workbench",
+  gpuMode: true,
   models: [],
   samples: [],
-  activeModelId: "",
-  disableHeadPrompt: false,
+  storyPresets: [],
+  replays: [],
+  activePresetId: null,
 
-  // Image studio state
+  // Workbench
+  wbMode: "compare",
   imageBlob: null,
   imageEl: null,
   imageBoxes: [],
-  imageLastPred: null,
-  imageDetectMs: 0,
+  gtGaze: [],
+  leftPred: null,
+  rightPred: null,
+  predictTimer: null,
   predictSeq: 0,
+  hoveredPerson: -1,
+  pinnedPerson: -1,
 
-  // Webcam state
-  webcamRunning: false,
+  // Video
+  videoData: null,
+  videoFilter: "uwtf",
+  videoRafId: 0,
+  videoFrameIdx: 0,
+
+  // Webcam
   webcamStream: null,
   webcamWs: null,
+  webcamRunning: false,
   webcamInFlight: false,
-  webcamLastRes: null,
+  webcamTimer: 0,
+  webcamLastPred: null,
+  webcamCaptureCanvas: document.createElement("canvas"),
   webcamFpsEma: 0,
-  webcamLastFrameAt: 0,
-  webcamRaf: 0,
+  webcamLastRecv: 0,
 
-  // Video state
-  videoData: null,
-  videoFrameIdx: -1,
-  videoRaf: 0,
+  // Results
+  resultsData: null,
+  coreMetric: "auc",
+  secDataset: "gooreal",
+  robustMetric: "auc",
+  pcdMetric: "auc",
 };
 
-const stage = new GazeStage(els.stageCanvas, {
-  onBoxesEdited: (boxes, { exitDrawMode = false } = {}) => {
-    hideBanner();
-    state.imageBoxes = boxes.map((b) => [...b]);
-    if (exitDrawMode) {
-      els.drawBoxBtn.classList.remove("btn-active");
-    }
-    runImagePredict();
-  },
-  onHoverChange: (idx) => highlightPersonRow(idx),
-  onSoloChange: () => syncPeopleList(),
-  onSelectionChange: () => syncPeopleList(),
-});
+function modelLabel(id) {
+  return state.models.find((m) => m.id === id)?.label || id || "-";
+}
 
-function showBanner(text, { isError = false, actionLabel = "", onAction = null } = {}) {
+function l2Dist(a, b) {
+  if (!a || !b) return null;
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+function meanL2(pred, gtGaze) {
+  if (!pred?.peaks?.length || !gtGaze?.length) return null;
+  const vals = [];
+  for (let i = 0; i < Math.min(pred.peaks.length, gtGaze.length); i++) {
+    const d = l2Dist(pred.peaks[i], gtGaze[i]);
+    if (d !== null) vals.push(d);
+  }
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+
+function showBanner(text, actionLabel = "", actionFn = null) {
   els.stageBannerText.textContent = text;
-  els.stageBanner.classList.toggle("is-error", isError);
-  if (actionLabel && onAction) {
+  if (actionLabel && actionFn) {
     els.stageBannerAction.textContent = actionLabel;
     els.stageBannerAction.hidden = false;
     els.stageBannerAction.onclick = () => {
       hideBanner();
-      onAction();
+      actionFn();
     };
   } else {
     els.stageBannerAction.hidden = true;
@@ -124,428 +207,585 @@ function hideBanner() {
   els.stageBanner.hidden = true;
 }
 
-els.stageBannerClose.addEventListener("click", hideBanner);
-
-function getPreset(id) {
-  return state.models.find((m) => m.id === id) || null;
+// Create synchronized GazeStage instances
+function makeWorkbenchCallbacks() {
+  return {
+    onBoxesEdited: (boxes, { exitDrawMode = false } = {}) => {
+      hideBanner();
+      state.imageBoxes = boxes.map((b) => [...b]);
+      state.activePresetId = null;
+      highlightPreset(null);
+      if (exitDrawMode) {
+        els.drawBoxBtn.classList.remove("btn-active");
+        stageLeft.setDrawMode(false);
+        stageRight.setDrawMode(false);
+      }
+      if (state.gpuMode) {
+        scheduleWorkbenchPredict(90);
+      } else {
+        stageLeft.setPredictions({ boxes: state.imageBoxes });
+        stageRight.setPredictions({ boxes: state.imageBoxes });
+        showBanner("Offline replay mode: live prediction requires a GPU server (run without --no-gpu).");
+      }
+    },
+    onHoverChange: (idx) => {
+      state.hoveredPerson = idx;
+      stageLeft.setExternalHover(idx);
+      stageRight.setExternalHover(idx);
+      updateWbInspector(idx >= 0 ? idx : state.pinnedPerson);
+    },
+    onSoloChange: (idx) => {
+      state.pinnedPerson = idx;
+      stageLeft.pinnedSoloIndex = idx;
+      stageRight.pinnedSoloIndex = idx;
+      stageLeft._cachedHeatmapKey = "";
+      stageRight._cachedHeatmapKey = "";
+      stageLeft.render();
+      stageRight.render();
+      renderWorkbenchPeople();
+      updateWbInspector(idx);
+    },
+  };
 }
 
-function updateModelMeta(meta = null) {
-  const preset = getPreset(state.activeModelId);
-  els.metaBackbone.textContent = meta?.backbone || preset?.backbone || "-";
-  const grid = meta?.featmap_size || preset?.featmap_size;
-  els.metaGrid.textContent = grid ? `${grid[0]}x${grid[1]}` : "-";
-  els.metaParams.textContent = meta?.trainable_params
-    ? `${(meta.trainable_params / 1e6).toFixed(2)}M`
-    : "-";
-  const inout = meta?.inout ?? preset?.inout;
-  els.metaInout.textContent = inout === undefined ? "-" : inout ? "Yes" : "No";
-}
+const stageLeft = new GazeStage(els.canvasLeft, makeWorkbenchCallbacks());
+const stageRight = new GazeStage(els.canvasRight, makeWorkbenchCallbacks());
+const stageVideo = new GazeStage(els.canvasVideo);
+const stageVideoRaw = new GazeStage(els.canvasVideoRaw);
+const stageWebcam = new GazeStage(els.canvasWebcam);
+stageVideo.setEditable(false);
+stageVideoRaw.setEditable(false);
+stageWebcam.setEditable(false);
 
-function formatSec(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const mins = Math.floor(s / 60);
-  const rem = (s - mins * 60).toFixed(1).padStart(4, "0");
-  return `${mins}:${rem}`;
-}
-
-function highlightPersonRow(hoveredIdx) {
-  const solo = hoveredIdx >= 0 ? hoveredIdx : stage.pinnedSoloIndex;
-  for (const li of els.peopleList.querySelectorAll(".person-row")) {
-    const i = Number(li.dataset.index);
-    li.classList.toggle("is-solo", i === solo);
+function populateSelectWithModels(selectEl, preferredId) {
+  selectEl.innerHTML = "";
+  const groups = new Map();
+  for (const m of state.models) {
+    if (!groups.has(m.group)) groups.set(m.group, []);
+    groups.get(m.group).push(m);
+  }
+  for (const [groupName, items] of groups.entries()) {
+    const og = document.createElement("optgroup");
+    og.label = groupName;
+    for (const m of items) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label;
+      og.appendChild(opt);
+    }
+    selectEl.appendChild(og);
+  }
+  if (preferredId && state.models.some((m) => m.id === preferredId)) {
+    selectEl.value = preferredId;
+  } else if (state.models.length) {
+    selectEl.value = state.models[0].id;
   }
 }
 
-function syncPeopleList() {
-  const boxes = stage.boxes;
-  const trackIds = stage.trackIds;
-  const peaks = stage.peaks;
-  const inoutScores = stage.inoutScores;
-  els.peopleCount.textContent = String(boxes.length);
-  els.peopleList.innerHTML = "";
+function populateSamples() {
+  els.sampleSelect.innerHTML = '<option value="">Select sample scene</option>';
+  for (const s of state.samples) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    opt.textContent = s.label;
+    els.sampleSelect.appendChild(opt);
+  }
+}
 
-  if (!boxes.length) {
-    const li = document.createElement("li");
-    li.className = "people-empty";
-    li.textContent =
-      state.mode === "image"
-        ? "No head boxes yet. Click Auto-detect or drag on the image."
-        : "No people detected in the current frame.";
-    els.peopleList.appendChild(li);
+function renderStoryPresets() {
+  els.presetList.innerHTML = "";
+  for (const sp of state.storyPresets) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preset-btn";
+    btn.dataset.presetId = sp.id;
+    btn.innerHTML = `<strong>${sp.label}</strong><span>${sp.subtitle}</span>`;
+    btn.addEventListener("click", () => applyStoryPreset(sp));
+    els.presetList.appendChild(btn);
+  }
+}
+
+function highlightPreset(id) {
+  for (const btn of els.presetList.querySelectorAll(".preset-btn")) {
+    btn.classList.toggle("is-active", btn.dataset.presetId === id);
+  }
+}
+
+function setWbMode(mode) {
+  state.wbMode = mode;
+  for (const btn of els.wbModeBtns) {
+    const active = btn.dataset.wbMode === mode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  const isCompare = mode === "compare";
+  els.panesGrid.classList.toggle("is-compare", isCompare);
+  els.paneRight.hidden = !isCompare;
+  els.rightCtrlSection.hidden = !isCompare;
+  els.leftCtrlHeading.textContent = isCompare ? "Left Pane" : "Model & Prompt";
+  stageLeft._syncCanvasSize();
+  if (isCompare) stageRight._syncCanvasSize();
+  if (state.imageBlob && state.imageBoxes.length && state.gpuMode) {
+    scheduleWorkbenchPredict(0);
+  }
+}
+
+function syncDisplayOptions() {
+  const opts = {
+    showVectors: els.vectorsToggle.checked,
+    showHeatmap: els.heatmapToggle.checked,
+    showGt: els.gtToggle.checked,
+    opacity: Number(els.opacitySlider.value) / 100,
+  };
+  els.opacityVal.textContent = `${els.opacitySlider.value}%`;
+  for (const st of [stageLeft, stageRight, stageVideo, stageVideoRaw, stageWebcam]) {
+    st.setOptions(opts);
+  }
+}
+
+function loadImageBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+function loadImageUrl(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+function renderWorkbenchPanes() {
+  const lp = state.leftPred;
+  const rp = state.rightPred;
+  const lTitle = `${modelLabel(els.leftModelSelect.value)}${els.leftPromptToggle.checked ? "" : " (No prompt)"}${Number(els.leftGammaSlider.value) !== 0 ? ` · PCD ${Number(els.leftGammaSlider.value).toFixed(2)}` : ""}`;
+  const rTitle = `${modelLabel(els.rightModelSelect.value)}${els.rightPromptToggle.checked ? "" : " (No prompt)"}${Number(els.rightGammaSlider.value) !== 0 ? ` · PCD ${Number(els.rightGammaSlider.value).toFixed(2)}` : ""}`;
+  els.paneLeftTitle.textContent = lTitle;
+  els.paneRightTitle.textContent = rTitle;
+
+  const lL2 = meanL2(lp, state.gtGaze);
+  const rL2 = meanL2(rp, state.gtGaze);
+
+  if (lp) {
+    const parts = [`${lp.infer_ms.toFixed(1)} ms`];
+    if (lL2 !== null) parts.push(`L2 ${lL2.toFixed(3)}`);
+    els.paneLeftStats.textContent = parts.join(" · ");
+    stageLeft.setPredictions({
+      boxes: lp.boxes,
+      peaks: lp.peaks,
+      inoutScores: lp.inout_scores,
+      heatmapsB64: lp.heatmaps_b64,
+    });
+  } else {
+    els.paneLeftStats.textContent = "";
+    stageLeft.setPredictions({ boxes: state.imageBoxes });
+  }
+
+  if (state.wbMode === "compare" && rp) {
+    let html = `${rp.infer_ms.toFixed(1)} ms`;
+    if (rL2 !== null) {
+      html += ` · L2 ${rL2.toFixed(3)}`;
+      if (lL2 !== null) {
+        const diff = rL2 - lL2;
+        const cls = diff < -0.001 ? "delta-good" : diff > 0.001 ? "delta-bad" : "";
+        html += ` <span class="${cls}">(${diff >= 0 ? "+" : ""}${diff.toFixed(3)})</span>`;
+      }
+    }
+    els.paneRightStats.innerHTML = html;
+    stageRight.setPredictions({
+      boxes: rp.boxes,
+      peaks: rp.peaks,
+      inoutScores: rp.inout_scores,
+      heatmapsB64: rp.heatmaps_b64,
+    });
+  } else {
+    els.paneRightStats.textContent = "";
+    stageRight.setPredictions({ boxes: state.imageBoxes });
+  }
+
+  stageLeft.setGroundTruth(state.gtGaze);
+  stageRight.setGroundTruth(state.gtGaze);
+  renderWorkbenchPeople();
+  updateWbInspector(state.hoveredPerson >= 0 ? state.hoveredPerson : state.pinnedPerson);
+}
+
+function updateWbInspector(idx) {
+  const lp = state.leftPred;
+  const rp = state.rightPred;
+  if (!lp || !lp.boxes?.length) {
+    els.wbInspector.textContent = "Draw a head box or pick a Story Preset to inspect gaze coordinates, heatmap entropy, and L2 deltas.";
     return;
   }
+  const i = idx >= 0 && idx < lp.boxes.length ? idx : 0;
+  const lPeak = lp.peaks?.[i];
+  const lEnt = lp.entropies?.[i];
+  const lIo = lp.inout_scores?.[i];
+  const gt = state.gtGaze?.[i];
+  const lErr = l2Dist(lPeak, gt);
 
-  const solo = stage.activeSoloIndex();
-  boxes.forEach((_, idx) => {
-    const tid = trackIds[idx] ?? idx;
+  let text = `P${i + 1} | Left: (${lPeak ? `${lPeak[0].toFixed(2)}, ${lPeak[1].toFixed(2)}` : "-"})`;
+  if (lEnt !== undefined) text += ` H=${lEnt.toFixed(3)}`;
+  if (lIo !== undefined && lIo !== null) text += ` In=${lIo.toFixed(2)}`;
+  if (lErr !== null) text += ` L2=${lErr.toFixed(3)}`;
+
+  if (state.wbMode === "compare" && rp?.peaks?.[i]) {
+    const rPeak = rp.peaks[i];
+    const rEnt = rp.entropies?.[i];
+    const rIo = rp.inout_scores?.[i];
+    const rErr = l2Dist(rPeak, gt);
+    text += `  ||  Right: (${rPeak[0].toFixed(2)}, ${rPeak[1].toFixed(2)})`;
+    if (rEnt !== undefined) text += ` H=${rEnt.toFixed(3)}`;
+    if (rIo !== undefined && rIo !== null) text += ` In=${rIo.toFixed(2)}`;
+    if (rErr !== null) {
+      const diff = rErr - lErr;
+      text += ` L2=${rErr.toFixed(3)} (${diff >= 0 ? "+" : ""}${diff.toFixed(3)})`;
+    }
+  }
+  els.wbInspector.textContent = text;
+}
+
+function renderWorkbenchPeople() {
+  els.peopleList.innerHTML = "";
+  const boxes = state.imageBoxes;
+  els.peopleCount.textContent = String(boxes.length);
+  const lp = state.leftPred;
+  const rp = state.rightPred;
+
+  for (let i = 0; i < boxes.length; i++) {
     const li = document.createElement("li");
     li.className = "person-row";
-    li.dataset.index = String(idx);
-    if (idx === solo) li.classList.add("is-solo");
-    if (state.mode === "image" && idx === stage.selectedIndex) li.classList.add("is-selected");
+    if (state.pinnedPerson === i) li.classList.add("is-pinned");
 
-    const dot = document.createElement("span");
-    dot.className = "person-dot";
-    dot.style.background = trackColor(tid);
+    const sw = document.createElement("span");
+    sw.className = "person-swatch";
+    sw.style.background = trackColor(i);
 
-    const name = document.createElement("span");
-    name.className = "person-name mono";
-    name.textContent = `P${tid + 1}`;
+    const main = document.createElement("div");
+    main.className = "person-main";
+    const top = document.createElement("div");
+    top.className = "person-top";
+    top.innerHTML = `<strong>P${i + 1}</strong>`;
 
-    li.appendChild(dot);
-    li.appendChild(name);
-
-    if (inoutScores && inoutScores[idx] !== undefined && inoutScores[idx] !== null) {
-      const score = inoutScores[idx];
+    const io = lp?.inout_scores?.[i];
+    if (io !== undefined && io !== null) {
       const badge = document.createElement("span");
-      badge.className = `inout-badge mono ${score >= 0.5 ? "is-in" : "is-out"}`;
-      badge.textContent = `${score >= 0.5 ? "In" : "Out"} ${score.toFixed(2)}`;
-      li.appendChild(badge);
+      badge.className = `io-badge mono ${io >= 0.5 ? "io-in" : "io-out"}`;
+      badge.textContent = `${io >= 0.5 ? "In" : "Out"} ${io.toFixed(2)}`;
+      top.appendChild(badge);
     }
 
-    if (peaks && peaks[idx]) {
-      const coords = document.createElement("span");
-      coords.className = "person-coords mono";
-      coords.textContent = `(${peaks[idx][0].toFixed(2)}, ${peaks[idx][1].toFixed(2)})`;
-      li.appendChild(coords);
+    const sub = document.createElement("span");
+    sub.className = "person-sub mono";
+    const gt = state.gtGaze?.[i];
+    const lErr = l2Dist(lp?.peaks?.[i], gt);
+    const rErr = state.wbMode === "compare" ? l2Dist(rp?.peaks?.[i], gt) : null;
+    if (lErr !== null && rErr !== null) {
+      sub.textContent = `L2 ${lErr.toFixed(3)} vs ${rErr.toFixed(3)}`;
+    } else if (lErr !== null) {
+      sub.textContent = `L2 ${lErr.toFixed(3)}`;
+    } else if (lp?.peaks?.[i]) {
+      sub.textContent = `(${lp.peaks[i][0].toFixed(2)}, ${lp.peaks[i][1].toFixed(2)})`;
     }
 
-    if (state.mode === "image") {
-      const rm = document.createElement("button");
-      rm.className = "person-remove";
-      rm.title = "Remove box";
-      rm.setAttribute("aria-label", `Remove person ${tid + 1}`);
-      rm.innerHTML = "&times;";
-      rm.addEventListener("click", (ev) => {
+    main.append(top, sub);
+    li.append(sw, main);
+
+    if (state.gpuMode) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "row-del";
+      del.innerHTML = "&times;";
+      del.title = "Remove box";
+      del.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        state.imageBoxes.splice(idx, 1);
-        stage.pinnedSoloIndex = -1;
-        stage.selectedIndex = -1;
-        runImagePredict();
+        state.imageBoxes.splice(i, 1);
+        state.gtGaze.splice(i, 1);
+        scheduleWorkbenchPredict(0);
       });
-      li.appendChild(rm);
+      li.appendChild(del);
     }
 
     li.addEventListener("mouseenter", () => {
-      stage.setExternalHover(idx);
-      highlightPersonRow(idx);
+      state.hoveredPerson = i;
+      stageLeft.setExternalHover(i);
+      stageRight.setExternalHover(i);
+      updateWbInspector(i);
     });
     li.addEventListener("mouseleave", () => {
-      stage.setExternalHover(-1);
-      highlightPersonRow(-1);
+      state.hoveredPerson = -1;
+      stageLeft.setExternalHover(-1);
+      stageRight.setExternalHover(-1);
+      updateWbInspector(state.pinnedPerson);
     });
     li.addEventListener("click", () => {
-      stage.togglePinnedSolo(idx);
-      syncPeopleList();
+      const next = state.pinnedPerson === i ? -1 : i;
+      state.pinnedPerson = next;
+      stageLeft.pinnedSoloIndex = next;
+      stageRight.pinnedSoloIndex = next;
+      stageLeft._cachedHeatmapKey = "";
+      stageRight._cachedHeatmapKey = "";
+      stageLeft.render();
+      stageRight.render();
+      renderWorkbenchPeople();
+      updateWbInspector(next);
     });
     els.peopleList.appendChild(li);
-  });
-}
-
-function setModelBusy(label) {
-  els.modelSelect.disabled = Boolean(label);
-  els.modelStatus.textContent = label || "";
-}
-
-/* ==================== IMAGE STUDIO ==================== */
-
-async function loadImageBlob(blob, { autoDetect = true, presetBoxes = null } = {}) {
-  hideBanner();
-  const url = URL.createObjectURL(blob);
-  const img = new Image();
-  await new Promise((resolve, reject) => {
-    img.onload = resolve;
-    img.onerror = () => reject(new Error("Could not decode image"));
-    img.src = url;
-  });
-  URL.revokeObjectURL(url);
-
-  state.imageBlob = blob;
-  state.imageEl = img;
-  state.imageDetectMs = 0;
-  els.emptyPrompt.classList.add("is-hidden");
-  stage.setEditable(true);
-  stage.setMedia(img, { drawOnCanvas: true });
-
-  if (presetBoxes) {
-    state.imageBoxes = presetBoxes.map((b) => [...b]);
-    await runImagePredict();
-  } else if (autoDetect) {
-    await runAutoDetect();
-  } else {
-    state.imageBoxes = [];
-    stage.setPredictions({ boxes: [] });
-    syncPeopleList();
   }
 }
 
-async function runAutoDetect() {
-  if (!state.imageBlob) return;
-  hideBanner();
-  els.detectBtn.disabled = true;
-  els.imageTelemetry.textContent = "Detecting faces...";
-  try {
-    const fd = new FormData();
-    fd.append("image", state.imageBlob, "frame.jpg");
-    const resp = await fetch("/api/detect", { method: "POST", body: fd });
-    const data = await resp.json();
-    if (!resp.ok) {
-      throw new Error(data.detail || `Detection failed (${resp.status})`);
-    }
-    state.imageBoxes = data.boxes || [];
-    state.imageDetectMs = data.detect_ms || 0;
-    if (!state.imageBoxes.length) {
-      stage.setPredictions({ boxes: [] });
-      syncPeopleList();
-      els.imageTelemetry.textContent = `detect ${state.imageDetectMs.toFixed(1)} ms · 0 faces`;
-      showBanner("No faces detected (common for back-facing heads). Drag on the image to draw a head box.");
-      return;
-    }
-    await runImagePredict();
-  } catch (err) {
-    showBanner(err.message, { isError: true });
-    els.imageTelemetry.textContent = "Detection error";
-  } finally {
-    els.detectBtn.disabled = false;
-  }
+function scheduleWorkbenchPredict(delayMs = 0) {
+  clearTimeout(state.predictTimer);
+  state.predictTimer = setTimeout(() => runWorkbenchPredict(), delayMs);
 }
 
-async function runImagePredict() {
-  if (!state.imageBlob || !state.activeModelId) return;
+async function runWorkbenchPredict() {
+  if (!state.imageBlob || !state.gpuMode) return;
   const seq = ++state.predictSeq;
-  const preset = getPreset(state.activeModelId);
   if (!state.imageBoxes.length) {
-    stage.setPredictions({ boxes: [] });
-    syncPeopleList();
-    els.imageTelemetry.textContent = "0 head boxes";
+    state.leftPred = null;
+    state.rightPred = null;
+    els.wbTelemetry.textContent = "0 boxes";
+    renderWorkbenchPanes();
     return;
   }
+  els.wbTelemetry.textContent = "Running...";
 
-  setModelBusy(`Running ${preset?.label || state.activeModelId}...`);
+  const fd = new FormData();
+  fd.append("image", state.imageBlob, "frame.jpg");
+  fd.append("boxes", JSON.stringify(state.imageBoxes));
+
   try {
-    const fd = new FormData();
-    fd.append("image", state.imageBlob, "frame.jpg");
-    fd.append("boxes", JSON.stringify(state.imageBoxes));
-    fd.append("model_id", state.activeModelId);
-    fd.append("disable_head_prompt", String(state.disableHeadPrompt));
-
-    const resp = await fetch("/api/predict", { method: "POST", body: fd });
-    const data = await resp.json();
-    if (seq !== state.predictSeq) return;
-    if (!resp.ok) {
-      throw new Error(data.detail || `Prediction failed (${resp.status})`);
+    if (state.wbMode === "compare") {
+      fd.append("left_model_id", els.leftModelSelect.value);
+      fd.append("left_disable_prompt", String(!els.leftPromptToggle.checked));
+      fd.append("left_pcd_gamma", els.leftGammaSlider.value);
+      fd.append("right_model_id", els.rightModelSelect.value);
+      fd.append("right_disable_prompt", String(!els.rightPromptToggle.checked));
+      fd.append("right_pcd_gamma", els.rightGammaSlider.value);
+      const resp = await fetch("/api/compare", { method: "POST", body: fd });
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).detail || `HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (seq !== state.predictSeq) return;
+      state.leftPred = data.left;
+      state.rightPred = data.right;
+      els.wbTelemetry.textContent = `L ${data.left.infer_ms.toFixed(1)} ms · R ${data.right.infer_ms.toFixed(1)} ms`;
+    } else {
+      fd.append("model_id", els.leftModelSelect.value);
+      fd.append("disable_head_prompt", String(!els.leftPromptToggle.checked));
+      fd.append("pcd_gamma", els.leftGammaSlider.value);
+      const resp = await fetch("/api/predict", { method: "POST", body: fd });
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).detail || `HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (seq !== state.predictSeq) return;
+      state.leftPred = data;
+      state.rightPred = null;
+      els.wbTelemetry.textContent = `infer ${data.infer_ms.toFixed(1)} ms`;
     }
-    state.imageLastPred = data;
-    stage.setPredictions({
-      boxes: data.boxes,
-      peaks: data.peaks,
-      inoutScores: data.inout_scores,
-      heatmapsB64: data.heatmaps_b64,
-    });
-    updateModelMeta(data);
-    syncPeopleList();
-    const parts = [];
-    if (state.imageDetectMs > 0) parts.push(`det ${state.imageDetectMs.toFixed(0)} ms`);
-    parts.push(`infer ${data.infer_ms.toFixed(1)} ms`);
-    if (state.disableHeadPrompt) parts.push("prompt off");
-    els.imageTelemetry.textContent = parts.join(" · ");
+    renderWorkbenchPanes();
   } catch (err) {
-    if (seq === state.predictSeq) {
-      showBanner(err.message, { isError: true });
-      els.imageTelemetry.textContent = "Prediction error";
-    }
-  } finally {
-    if (seq === state.predictSeq) setModelBusy("");
+    showBanner(`Inference failed: ${err.message}`);
+    els.wbTelemetry.textContent = "Error";
   }
 }
 
-/* ==================== WEBCAM MODE ==================== */
-
-const captureCanvas = document.createElement("canvas");
-const captureCtx = captureCanvas.getContext("2d");
-
-function updateWebcamHint() {
-  const preset = getPreset(state.activeModelId);
-  if (preset && preset.backbone === "dinov2_vitl14") {
-    els.webcamHint.textContent = "Tip: ViT-B or ViT-S runs ~2x faster on live camera.";
-  } else {
-    els.webcamHint.textContent = "";
-  }
-}
-
-async function startWebcam() {
+async function detectAndPredictBlob(blob, presetBoxes = null, gtGaze = [], subtitle = "") {
   hideBanner();
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showBanner("Camera API unavailable in this browser context.", {
-      isError: true,
-      actionLabel: "Back to Image",
-      onAction: () => switchMode("image"),
-    });
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false,
-    });
-    state.webcamStream = stream;
-    els.webcamVideo.srcObject = stream;
-    await els.webcamVideo.play();
-  } catch (err) {
-    showBanner(`Camera access blocked (${err.name || "error"}). Allow camera permission in your browser and retry.`, {
-      isError: true,
-      actionLabel: "Back to Image",
-      onAction: () => switchMode("image"),
-    });
+  state.imageBlob = blob;
+  state.gtGaze = (gtGaze || []).map((g) => [...g]);
+  if (subtitle) els.wbSubtitle.textContent = subtitle;
+  const img = await loadImageBlob(blob);
+  state.imageEl = img;
+  stageLeft.setMedia(img);
+  stageRight.setMedia(img);
+
+  if (presetBoxes && presetBoxes.length) {
+    state.imageBoxes = presetBoxes.map((b) => [...b]);
+    await runWorkbenchPredict();
     return;
   }
 
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws/webcam`);
-  state.webcamWs = ws;
-  state.webcamRunning = true;
-  state.webcamInFlight = false;
-  state.webcamFpsEma = 0;
-  state.webcamLastFrameAt = performance.now();
-  state.webcamLastRes = null;
+  els.wbTelemetry.textContent = "Detecting faces...";
+  const fd = new FormData();
+  fd.append("image", blob, "frame.jpg");
+  const resp = await fetch("/api/detect", { method: "POST", body: fd });
+  if (!resp.ok) {
+    showBanner(`Face detection failed (HTTP ${resp.status})`);
+    return;
+  }
+  const det = await resp.json();
+  state.imageBoxes = det.boxes || [];
+  if (!state.imageBoxes.length) {
+    state.leftPred = null;
+    state.rightPred = null;
+    renderWorkbenchPanes();
+    showBanner("No faces detected automatically. Drag on the image to draw a head box manually.", "+ Draw box", () => {
+      stageLeft.setDrawMode(true);
+      stageRight.setDrawMode(true);
+      els.drawBoxBtn.classList.add("btn-active");
+    });
+    return;
+  }
+  await runWorkbenchPredict();
+}
 
-  els.emptyPrompt.classList.add("is-hidden");
-  els.webcamToggleBtn.textContent = "Stop camera";
-  els.freezeFrameBtn.disabled = false;
-  stage.setEditable(false);
-  stage.setMedia(els.webcamVideo, {
-    drawOnCanvas: true,
-    width: els.webcamVideo.videoWidth || 640,
-    height: els.webcamVideo.videoHeight || 480,
-  });
+async function applyStoryPreset(sp) {
+  hideBanner();
+  state.activePresetId = sp.id;
+  highlightPreset(sp.id);
+  els.wbSubtitle.textContent = `${sp.label}: ${sp.subtitle}`;
+  setWbMode(sp.mode || "compare");
 
-  ws.onmessage = (ev) => {
-    state.webcamInFlight = false;
-    if (!state.webcamRunning) return;
-    const data = JSON.parse(ev.data);
-    if (data.error) {
-      showBanner(data.error, { isError: true });
+  if (state.models.some((m) => m.id === sp.left.model_id)) els.leftModelSelect.value = sp.left.model_id;
+  els.leftPromptToggle.checked = !sp.left.disable_head_prompt;
+  els.leftGammaSlider.value = String(sp.left.pcd_gamma ?? 0);
+  els.leftGammaVal.textContent = Number(els.leftGammaSlider.value).toFixed(2);
+
+  if (state.models.some((m) => m.id === sp.right.model_id)) els.rightModelSelect.value = sp.right.model_id;
+  els.rightPromptToggle.checked = !sp.right.disable_head_prompt;
+  els.rightGammaSlider.value = String(sp.right.pcd_gamma ?? 0);
+  els.rightGammaVal.textContent = Number(els.rightGammaSlider.value).toFixed(2);
+
+  els.sampleSelect.value = sp.sample_id || "";
+
+  // In offline mode (or if replay is preferred when no GPU), load pre-recorded replay directly.
+  if (!state.gpuMode) {
+    try {
+      const resp = await fetch(`/api/replays/${sp.id}`);
+      if (!resp.ok) throw new Error(`Replay ${sp.id} not found`);
+      const rep = await resp.json();
+      const img = await loadImageUrl(rep.image_url);
+      state.imageEl = img;
+      state.imageBlob = null;
+      state.imageBoxes = rep.boxes || [];
+      state.gtGaze = rep.gt_gaze || [];
+      state.leftPred = rep.left;
+      state.rightPred = rep.right;
+      stageLeft.setMedia(img);
+      stageRight.setMedia(img);
+      els.wbTelemetry.textContent = `Replay · L ${rep.left.infer_ms.toFixed(1)} ms · R ${rep.right.infer_ms.toFixed(1)} ms`;
+      renderWorkbenchPanes();
+      return;
+    } catch (err) {
+      showBanner(`Offline replay unavailable: ${err.message}`);
       return;
     }
-    state.webcamLastRes = data;
-    stage.setPredictions({
-      boxes: data.boxes,
-      trackIds: data.track_ids,
-      peaks: data.peaks,
-      inoutScores: data.inout_scores,
-      heatmapsB64: data.heatmaps_b64,
-    });
-    updateModelMeta(data);
-    syncPeopleList();
-
-    const now = performance.now();
-    const instFps = 1000 / Math.max(1, now - state.webcamLastFrameAt);
-    state.webcamLastFrameAt = now;
-    state.webcamFpsEma = state.webcamFpsEma ? state.webcamFpsEma * 0.75 + instFps * 0.25 : instFps;
-    els.webcamTelemetry.textContent = `${state.webcamFpsEma.toFixed(1)} FPS · det ${data.detect_ms.toFixed(0)} + inf ${data.infer_ms.toFixed(0)} ms`;
-  };
-
-  ws.onerror = () => {
-    if (state.webcamRunning) {
-      showBanner("WebSocket connection error during live stream.", { isError: true });
-    }
-  };
-
-  const pump = () => {
-    if (!state.webcamRunning) return;
-    stage.render();
-    if (
-      state.webcamWs &&
-      state.webcamWs.readyState === WebSocket.OPEN &&
-      !state.webcamInFlight &&
-      els.webcamVideo.readyState >= 2
-    ) {
-      const vw = els.webcamVideo.videoWidth || 640;
-      const vh = els.webcamVideo.videoHeight || 480;
-      const scale = Math.min(1, 640 / vw);
-      captureCanvas.width = Math.round(vw * scale);
-      captureCanvas.height = Math.round(vh * scale);
-      captureCtx.drawImage(els.webcamVideo, 0, 0, captureCanvas.width, captureCanvas.height);
-      const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.75);
-      state.webcamInFlight = true;
-      state.webcamWs.send(
-        JSON.stringify({
-          image_b64: dataUrl,
-          model_id: state.activeModelId,
-          disable_head_prompt: state.disableHeadPrompt,
-        })
-      );
-    }
-    state.webcamRaf = requestAnimationFrame(pump);
-  };
-  state.webcamRaf = requestAnimationFrame(pump);
-}
-
-function stopWebcam() {
-  state.webcamRunning = false;
-  if (state.webcamRaf) cancelAnimationFrame(state.webcamRaf);
-  state.webcamRaf = 0;
-  if (state.webcamWs) {
-    state.webcamWs.close();
-    state.webcamWs = null;
   }
-  if (state.webcamStream) {
-    for (const track of state.webcamStream.getTracks()) track.stop();
-    state.webcamStream = null;
-  }
-  els.webcamVideo.srcObject = null;
-  els.webcamToggleBtn.textContent = "Start camera";
-  els.freezeFrameBtn.disabled = true;
-  els.webcamTelemetry.textContent = "Camera stopped";
-}
 
-async function freezeWebcamFrame() {
-  if (!state.webcamRunning || els.webcamVideo.readyState < 2) return;
-  const vw = els.webcamVideo.videoWidth || 640;
-  const vh = els.webcamVideo.videoHeight || 480;
-  captureCanvas.width = vw;
-  captureCanvas.height = vh;
-  captureCtx.drawImage(els.webcamVideo, 0, 0, vw, vh);
-  const frozenBoxes = state.webcamLastRes ? state.webcamLastRes.boxes : [];
-  const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, "image/jpeg", 0.92));
-  stopWebcam();
-  switchMode("image");
-  if (blob) {
-    await loadImageBlob(blob, { autoDetect: !frozenBoxes.length, presetBoxes: frozenBoxes.length ? frozenBoxes : null });
-  }
-}
-
-/* ==================== VIDEO MODE ==================== */
-
-function drawInoutTimeline(videoData) {
-  const strip = els.inoutStrip;
-  const rect = strip.getBoundingClientRect();
-  strip.width = Math.max(1, Math.round(rect.width));
-  strip.height = 6;
-  const ctx = strip.getContext("2d");
-  ctx.clearRect(0, 0, strip.width, strip.height);
-  if (!videoData || !videoData.frames.length || !videoData.inout) {
-    ctx.fillStyle = "#E2E6EB";
-    ctx.fillRect(0, 0, strip.width, strip.height);
+  // Live GPU mode: load sample image and run live Compare!
+  const sample = state.samples.find((s) => s.id === sp.sample_id);
+  if (!sample) {
+    showBanner(`Sample ${sp.sample_id} not found locally.`);
     return;
   }
-  const n = videoData.frames.length;
-  const segW = strip.width / n;
-  for (let i = 0; i < n; i++) {
-    const scores = videoData.frames[i].inout_scores;
+  const resp = await fetch(sample.url);
+  if (!resp.ok) return;
+  const blob = await resp.blob();
+  const boxes = sp.use_gt_boxes && sample.gt_boxes?.length ? sample.gt_boxes : null;
+  await detectAndPredictBlob(blob, boxes, sample.gt_gaze || [], `${sp.label}: ${sp.subtitle}`);
+}
+
+/* ==========================================================================
+ * Video mode (Raw vs Window UWTF + Compare)
+ * ========================================================================== */
+function setVideoFilterMode(mode) {
+  state.videoFilter = mode;
+  for (const btn of els.videoFilterBtns) {
+    const active = btn.dataset.vfilt === mode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  const isCmp = mode === "compare";
+  els.videoPanesGrid.classList.toggle("is-compare", isCmp);
+  els.videoPaneSecondary.hidden = !isCmp;
+  els.videoPanePrimaryTitle.textContent = mode === "raw" ? "Raw Frame-by-Frame" : "Window UWTF";
+  stageVideo._syncCanvasSize();
+  if (isCmp) stageVideoRaw._syncCanvasSize();
+  renderVideoFrameAtIndex(state.videoFrameIdx);
+}
+
+function drawInoutStrip(frames) {
+  const c = els.inoutStrip;
+  const ctx = c.getContext("2d");
+  const w = Math.max(1, c.clientWidth || 400);
+  c.width = w;
+  c.height = 6;
+  ctx.clearRect(0, 0, w, 6);
+  if (!frames?.length) return;
+  const step = w / frames.length;
+  for (let i = 0; i < frames.length; i++) {
+    const scores = frames[i].inout_scores;
     if (!scores || !scores.length) {
-      ctx.fillStyle = "#CBD2DB";
+      ctx.fillStyle = "#CBD5E1";
     } else {
-      const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
-      ctx.fillStyle = mean >= 0.5 ? "#16803C" : "#B91C1C";
+      const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+      ctx.fillStyle = avg >= 0.5 ? "#047857" : "#BE123C";
     }
-    ctx.fillRect(i * segW, 0, Math.ceil(segW), strip.height);
+    ctx.fillRect(i * step, 0, Math.ceil(step), 6);
   }
 }
 
-function findFrameIndexAtTime(frames, t) {
-  if (!frames || !frames.length) return -1;
+function renderVideoFrameAtIndex(idx) {
+  const vd = state.videoData;
+  if (!vd || !vd.frames?.length) return;
+  const clamped = Math.max(0, Math.min(idx, vd.frames.length - 1));
+  state.videoFrameIdx = clamped;
+  const rawFr = vd.frames[clamped];
+  const uwtfFr = vd.uwtf_frames?.[clamped] || rawFr;
+  const primaryFr = state.videoFilter === "raw" ? rawFr : uwtfFr;
+
+  stageVideo.setPredictions({
+    boxes: primaryFr.boxes,
+    trackIds: primaryFr.track_ids,
+    peaks: primaryFr.peaks,
+    inoutScores: primaryFr.inout_scores,
+    heatmapsB64: primaryFr.heatmaps_b64,
+  });
+  els.videoPanePrimaryStats.textContent = `f${clamped + 1}/${vd.frames.length} · t=${primaryFr.t.toFixed(2)}s`;
+
+  if (state.videoFilter === "compare") {
+    stageVideoRaw.setPredictions({
+      boxes: rawFr.boxes,
+      trackIds: rawFr.track_ids,
+      peaks: rawFr.peaks,
+      inoutScores: rawFr.inout_scores,
+      heatmapsB64: rawFr.heatmaps_b64,
+    });
+    els.videoPaneSecondaryStats.textContent = `f${clamped + 1}/${vd.frames.length} · t=${rawFr.t.toFixed(2)}s`;
+  }
+
+  els.videoTimeReadout.textContent = `${primaryFr.t.toFixed(2)}s`;
+  els.videoPeopleList.innerHTML = "";
+  for (let i = 0; i < primaryFr.boxes.length; i++) {
+    const tid = primaryFr.track_ids?.[i] ?? i;
+    const io = primaryFr.inout_scores?.[i];
+    const pk = primaryFr.peaks?.[i];
+    const li = document.createElement("li");
+    li.className = "person-row";
+    li.innerHTML =
+      `<span class="person-swatch" style="background:${trackColor(tid)}"></span>` +
+      `<div class="person-main"><div class="person-top"><strong>P${tid + 1}</strong>` +
+      (io != null ? `<span class="io-badge mono ${io >= 0.5 ? "io-in" : "io-out"}">${io >= 0.5 ? "In" : "Out"} ${io.toFixed(2)}</span>` : "") +
+      `</div><span class="person-sub mono">${pk ? `(${pk[0].toFixed(2)}, ${pk[1].toFixed(2)})` : "-"}</span></div>`;
+    els.videoPeopleList.appendChild(li);
+  }
+}
+
+function nearestVideoFrame(t) {
+  const frames = state.videoData?.frames;
+  if (!frames?.length) return 0;
   let lo = 0;
   let hi = frames.length - 1;
   while (lo < hi) {
@@ -556,413 +796,501 @@ function findFrameIndexAtTime(frames, t) {
   return lo;
 }
 
-function syncVideoOverlay(force = false) {
-  if (state.mode !== "video" || !state.videoData) return;
-  const v = els.clipVideo;
-  const duration = state.videoData.duration_sec || v.duration || 1;
-  const idx = findFrameIndexAtTime(state.videoData.frames, v.currentTime);
-  if (force || idx !== state.videoFrameIdx) {
-    state.videoFrameIdx = idx;
-    if (idx >= 0) {
-      const fr = state.videoData.frames[idx];
-      stage.setPredictions({
-        boxes: fr.boxes,
-        trackIds: fr.track_ids,
-        peaks: fr.peaks,
-        inoutScores: fr.inout_scores,
-        heatmapsB64: fr.heatmaps_b64,
-      });
-      syncPeopleList();
-    }
+function tickVideoLoop() {
+  if (!state.videoData || els.clipVideo.paused) return;
+  const t = els.clipVideo.currentTime;
+  if (state.videoFilter === "compare" && Math.abs(els.clipVideoRaw.currentTime - t) > 0.08) {
+    els.clipVideoRaw.currentTime = t;
   }
-  if (!v.paused && !v.ended) {
-    els.videoScrubber.value = String(Math.round((v.currentTime / duration) * 1000));
-  }
-  els.videoTelemetry.textContent = `${formatSec(v.currentTime)} / ${formatSec(duration)} · ${state.videoData.frames.length} sampled frames`;
+  const dur = els.clipVideo.duration || state.videoData.duration_sec || 1;
+  els.videoScrubber.value = String(Math.round((t / dur) * 1000));
+  renderVideoFrameAtIndex(nearestVideoFrame(t));
+  state.videoRafId = requestAnimationFrame(tickVideoLoop);
 }
 
-function startVideoSyncLoop() {
-  if (state.videoRaf) cancelAnimationFrame(state.videoRaf);
-  const tick = () => {
-    if (state.mode !== "video") return;
-    syncVideoOverlay(false);
-    state.videoRaf = requestAnimationFrame(tick);
+function loadVideoPayload(data) {
+  state.videoData = data;
+  els.clipVideo.src = data.video_url;
+  els.clipVideoRaw.src = data.video_url;
+  els.clipVideo.onloadedmetadata = () => {
+    stageVideo.setMedia(els.clipVideo, { drawOnCanvas: false, width: data.width, height: data.height });
+    stageVideoRaw.setMedia(els.clipVideoRaw, { drawOnCanvas: false, width: data.width, height: data.height });
+    renderVideoFrameAtIndex(0);
   };
-  state.videoRaf = requestAnimationFrame(tick);
+  els.vidRawJitter.textContent = data.raw_metrics?.gaze_jitter != null ? data.raw_metrics.gaze_jitter.toFixed(4) : "-";
+  els.vidUwtfJitter.textContent = data.uwtf_metrics?.gaze_jitter != null ? data.uwtf_metrics.gaze_jitter.toFixed(4) : "-";
+  els.vidRawFlips.textContent = data.raw_metrics?.inout_flip_rate != null ? `${(data.raw_metrics.inout_flip_rate * 100).toFixed(1)}%` : "-";
+  els.vidUwtfFlips.textContent = data.uwtf_metrics?.inout_flip_rate != null ? `${(data.uwtf_metrics.inout_flip_rate * 100).toFixed(1)}%` : "-";
+  els.videoTelemetry.textContent = `${data.frames.length} frames · ${data.duration_sec}s · ${data.model_id}`;
+  els.videoSubtitle.textContent = data.subtitle || `Loaded clip (${data.sample_fps} FPS, ${data.frames.length} sampled frames).`;
+  drawInoutStrip(data.uwtf_frames || data.frames);
+  els.videoPlayBtn.disabled = false;
+  els.videoPrevBtn.disabled = false;
+  els.videoNextBtn.disabled = false;
+  els.videoScrubber.disabled = false;
+  els.exportVideoFrameBtn.disabled = false;
 }
 
-async function handleVideoUpload(file) {
-  if (!file) return;
-  hideBanner();
-  els.clipVideo.pause();
-  setModelBusy("Processing video...");
-  els.videoTelemetry.textContent = `Processing ${file.name}...`;
-  els.videoPlayBtn.disabled = true;
-  els.videoPrevBtn.disabled = true;
-  els.videoNextBtn.disabled = true;
-  els.videoScrubber.disabled = true;
-  els.exportVideoFrameBtn.disabled = true;
+/* ==========================================================================
+ * Webcam mode (Live WebSocket + Online Causal UWTF + Freeze)
+ * ========================================================================== */
+function stopWebcam() {
+  state.webcamRunning = false;
+  clearTimeout(state.webcamTimer);
+  if (state.webcamWs) {
+    state.webcamWs.close();
+    state.webcamWs = null;
+  }
+  if (state.webcamStream) {
+    state.webcamStream.getTracks().forEach((t) => t.stop());
+    state.webcamStream = null;
+  }
+  els.webcamToggleBtn.textContent = "Start camera";
+  els.freezeFrameBtn.disabled = true;
+  els.webcamTelemetry.textContent = "Camera stopped";
+}
 
+async function startWebcam() {
+  if (!state.gpuMode) {
+    els.webcamTelemetry.textContent = "Disabled in --no-gpu mode";
+    return;
+  }
   try {
-    const fd = new FormData();
-    fd.append("video", file, file.name);
-    fd.append("model_id", state.activeModelId);
-    fd.append("sample_fps", els.videoFpsSelect.value);
-    fd.append("disable_head_prompt", String(state.disableHeadPrompt));
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 } }, audio: false });
+    state.webcamStream = stream;
+    els.webcamVideo.srcObject = stream;
+    await els.webcamVideo.play();
+    stageWebcam.setMedia(els.webcamVideo, { drawOnCanvas: true });
 
-    const resp = await fetch("/api/video/process", { method: "POST", body: fd });
-    const data = await resp.json();
-    if (!resp.ok) {
-      throw new Error(data.detail || `Video processing failed (${resp.status})`);
-    }
-    state.videoData = data;
-    state.videoFrameIdx = -1;
-    updateModelMeta(data);
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws/webcam`);
+    state.webcamWs = ws;
+    state.webcamRunning = true;
+    state.webcamInFlight = false;
+    state.webcamFpsEma = 0;
+    state.webcamLastRecv = 0;
+    els.webcamToggleBtn.textContent = "Stop camera";
+    els.freezeFrameBtn.disabled = false;
 
-    els.clipVideo.src = data.video_url;
-    els.clipVideo.classList.add("is-visible");
-    els.emptyPrompt.classList.add("is-hidden");
-    await new Promise((resolve, reject) => {
-      els.clipVideo.onloadedmetadata = resolve;
-      els.clipVideo.onerror = () => reject(new Error("Browser could not decode video stream"));
-    });
-
-    stage.setEditable(false);
-    stage.setMedia(els.clipVideo, {
-      drawOnCanvas: false,
-      width: data.width || els.clipVideo.videoWidth,
-      height: data.height || els.clipVideo.videoHeight,
-    });
-    els.videoPlayBtn.disabled = false;
-    els.videoPlayBtn.textContent = "Play";
-    els.videoPrevBtn.disabled = false;
-    els.videoNextBtn.disabled = false;
-    els.videoScrubber.disabled = false;
-    els.videoScrubber.value = "0";
-    els.exportVideoFrameBtn.disabled = false;
-    drawInoutTimeline(data);
-    syncVideoOverlay(true);
-    startVideoSyncLoop();
-    showBanner(`Processed ${data.frames.length} sampled frames in ${data.process_sec.toFixed(1)} s.`);
-  } catch (err) {
-    showBanner(err.message, { isError: true });
-    els.videoTelemetry.textContent = "Video error";
-  } finally {
-    setModelBusy("");
-  }
-}
-
-/* ==================== MODE SWITCHING & EVENTS ==================== */
-
-function switchMode(newMode) {
-  if (state.mode === newMode) return;
-  if (state.mode === "webcam" && state.webcamRunning) stopWebcam();
-  if (state.mode === "video") {
-    els.clipVideo.pause();
-    els.clipVideo.classList.remove("is-visible");
-    if (state.videoRaf) cancelAnimationFrame(state.videoRaf);
-  }
-  hideBanner();
-  state.mode = newMode;
-
-  for (const tab of els.modeTabs) {
-    const active = tab.dataset.mode === newMode;
-    tab.classList.toggle("is-active", active);
-    tab.setAttribute("aria-selected", String(active));
-  }
-
-  els.imageBar.hidden = newMode !== "image";
-  els.webcamBar.hidden = newMode !== "webcam";
-  els.videoBar.hidden = newMode !== "video";
-  els.drawBoxBtn.hidden = newMode !== "image";
-  stage.pinnedSoloIndex = -1;
-  stage.hoveredIndex = -1;
-
-  if (newMode === "image") {
-    stage.setEditable(true);
-    if (state.imageEl) {
-      els.emptyPrompt.classList.add("is-hidden");
-      stage.setMedia(state.imageEl, { drawOnCanvas: true });
-      if (state.imageLastPred) {
-        stage.setPredictions({
-          boxes: state.imageLastPred.boxes,
-          peaks: state.imageLastPred.peaks,
-          inoutScores: state.imageLastPred.inout_scores,
-          heatmapsB64: state.imageLastPred.heatmaps_b64,
-        });
-      } else {
-        stage.setPredictions({ boxes: state.imageBoxes });
+    const sendFrame = () => {
+      if (!state.webcamRunning || state.webcamInFlight || ws.readyState !== WebSocket.OPEN) return;
+      const vw = els.webcamVideo.videoWidth;
+      const vh = els.webcamVideo.videoHeight;
+      if (!vw || !vh) {
+        state.webcamTimer = setTimeout(sendFrame, 80);
+        return;
       }
-    } else {
-      stage.setMedia(null);
-      stage.setPredictions({ boxes: [] });
-      els.emptyPrompt.classList.remove("is-hidden");
-      els.emptyPrompt.querySelector(".empty-title").textContent = "Drop a photo here or pick a sample scene";
-      els.emptyPrompt.querySelector(".empty-sub").textContent = "Drag on the image at any time to draw a head box manually.";
-    }
-    syncPeopleList();
-  } else if (newMode === "webcam") {
-    stage.setEditable(false);
-    stage.setMedia(null);
-    stage.setPredictions({ boxes: [] });
-    els.emptyPrompt.classList.remove("is-hidden");
-    els.emptyPrompt.querySelector(".empty-title").textContent = "Click Start camera to stream live gaze";
-    els.emptyPrompt.querySelector(".empty-sub").textContent = "Use Freeze frame at any moment to edit boxes in Image Studio.";
-    updateWebcamHint();
-    syncPeopleList();
-  } else if (newMode === "video") {
-    stage.setEditable(false);
-    if (state.videoData) {
-      els.clipVideo.classList.add("is-visible");
-      els.emptyPrompt.classList.add("is-hidden");
-      stage.setMedia(els.clipVideo, {
-        drawOnCanvas: false,
-        width: state.videoData.width,
-        height: state.videoData.height,
+      const scale = Math.min(1, 640 / vw);
+      const cw = Math.round(vw * scale);
+      const ch = Math.round(vh * scale);
+      state.webcamCaptureCanvas.width = cw;
+      state.webcamCaptureCanvas.height = ch;
+      state.webcamCaptureCanvas.getContext("2d").drawImage(els.webcamVideo, 0, 0, cw, ch);
+      const dataUrl = state.webcamCaptureCanvas.toDataURL("image/jpeg", 0.78);
+      state.webcamInFlight = true;
+      ws.send(
+        JSON.stringify({
+          image_b64: dataUrl,
+          model_id: els.webcamModelSelect.value,
+          disable_head_prompt: !els.webcamPromptToggle.checked,
+          pcd_gamma: Number(els.webcamGammaSlider.value),
+          causal_uwtf: els.webcamUwtfToggle.checked,
+        })
+      );
+    };
+
+    ws.onopen = () => sendFrame();
+    ws.onmessage = (ev) => {
+      state.webcamInFlight = false;
+      const data = JSON.parse(ev.data);
+      if (data.error) {
+        els.webcamTelemetry.textContent = data.error;
+        return;
+      }
+      state.webcamLastPred = data;
+      const now = performance.now();
+      if (state.webcamLastRecv > 0) {
+        const fps = 1000 / Math.max(1, now - state.webcamLastRecv);
+        state.webcamFpsEma = state.webcamFpsEma ? 0.75 * state.webcamFpsEma + 0.25 * fps : fps;
+      }
+      state.webcamLastRecv = now;
+      stageWebcam.setPredictions({
+        boxes: data.boxes,
+        trackIds: data.track_ids,
+        peaks: data.peaks,
+        inoutScores: data.inout_scores,
+        heatmapsB64: data.heatmaps_b64,
       });
-      drawInoutTimeline(state.videoData);
-      syncVideoOverlay(true);
-      startVideoSyncLoop();
-    } else {
-      stage.setMedia(null);
-      stage.setPredictions({ boxes: [] });
-      els.emptyPrompt.classList.remove("is-hidden");
-      els.emptyPrompt.querySelector(".empty-title").textContent = "Upload a short video clip (MP4, WebM, MOV)";
-      els.emptyPrompt.querySelector(".empty-sub").textContent = "Up to 30 seconds and 50 MB; overlays sync to native playback.";
-      syncPeopleList();
-    }
-  }
-}
-
-for (const tab of els.modeTabs) {
-  tab.addEventListener("click", () => switchMode(tab.dataset.mode));
-}
-
-els.modelSelect.addEventListener("change", () => {
-  state.activeModelId = els.modelSelect.value;
-  updateModelMeta();
-  updateWebcamHint();
-  if (state.mode === "image" && state.imageBlob && state.imageBoxes.length) {
-    runImagePredict();
-  }
-});
-
-els.headPromptToggle.addEventListener("change", () => {
-  state.disableHeadPrompt = !els.headPromptToggle.checked;
-  if (state.mode === "image" && state.imageBlob && state.imageBoxes.length) {
-    runImagePredict();
-  }
-});
-
-els.vectorsToggle.addEventListener("change", () => {
-  stage.setOptions({ showVectors: els.vectorsToggle.checked });
-});
-
-els.heatmapToggle.addEventListener("change", () => {
-  stage.setOptions({ showHeatmap: els.heatmapToggle.checked });
-});
-
-els.opacitySlider.addEventListener("input", () => {
-  const pct = Number(els.opacitySlider.value);
-  els.opacityValue.textContent = `${pct}%`;
-  stage.setOptions({ opacity: pct / 100 });
-});
-
-els.drawBoxBtn.addEventListener("click", () => {
-  const next = !stage.drawMode;
-  stage.setDrawMode(next);
-  els.drawBoxBtn.classList.toggle("btn-active", next);
-});
-
-els.imageUpload.addEventListener("change", async () => {
-  const file = els.imageUpload.files?.[0];
-  els.imageUpload.value = "";
-  if (file) {
-    els.sampleSelect.value = "";
-    await loadImageBlob(file, { autoDetect: true });
-  }
-});
-
-els.sampleSelect.addEventListener("change", async () => {
-  const sid = els.sampleSelect.value;
-  if (!sid) return;
-  const sample = state.samples.find((s) => s.id === sid);
-  if (!sample) return;
-  try {
-    const resp = await fetch(sample.url);
-    if (!resp.ok) throw new Error("Failed to load sample image");
-    const blob = await resp.blob();
-    await loadImageBlob(blob, { autoDetect: true });
+      els.webcamTelemetry.textContent = `${state.webcamFpsEma.toFixed(1)} FPS · det ${data.detect_ms.toFixed(0)} ms · infer ${data.infer_ms.toFixed(1)} ms`;
+      els.webcamPaneStats.textContent = `${data.boxes.length} people${els.webcamUwtfToggle.checked ? " · Causal UWTF" : ""}`;
+      if (state.webcamRunning) state.webcamTimer = setTimeout(sendFrame, 15);
+    };
+    ws.onclose = () => {
+      if (state.webcamRunning) stopWebcam();
+    };
   } catch (err) {
-    showBanner(err.message, { isError: true });
+    els.webcamTelemetry.textContent = `Camera error: ${err.message}`;
   }
-});
-
-els.detectBtn.addEventListener("click", () => runAutoDetect());
-
-els.clearBoxesBtn.addEventListener("click", () => {
-  state.imageBoxes = [];
-  state.imageLastPred = null;
-  stage.pinnedSoloIndex = -1;
-  stage.selectedIndex = -1;
-  stage.setPredictions({ boxes: [] });
-  syncPeopleList();
-  els.imageTelemetry.textContent = "Cleared boxes";
-});
-
-function triggerDownload(dataUrl, filename) {
-  if (!dataUrl) return;
-  const a = document.createElement("a");
-  a.href = dataUrl;
-  a.download = filename;
-  a.click();
 }
 
-els.exportImageBtn.addEventListener("click", () => {
-  triggerDownload(stage.exportPng(), `gazelle_${state.activeModelId || "output"}.png`);
-});
+/* ==========================================================================
+ * Results tab (5 pure-SVG sub-tabs)
+ * ========================================================================== */
+async function ensureResultsLoaded() {
+  if (state.resultsData) {
+    renderAllResults();
+    return;
+  }
+  try {
+    const resp = await fetch("/api/results");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    state.resultsData = await resp.json();
+    els.resultsSourceBadge.textContent =
+      state.resultsData.source === "live_runs" ? "Source: live runs/" : "Source: offline snapshot";
+    renderAllResults();
+  } catch (err) {
+    els.resultsSourceBadge.textContent = `Failed to load results (${err.message})`;
+  }
+}
 
-els.exportVideoFrameBtn.addEventListener("click", () => {
-  triggerDownload(stage.exportPng(els.clipVideo), `gazelle_video_frame.png`);
-});
+function renderAllResults() {
+  if (!state.resultsData) return;
+  renderCoreBackbones(state.resultsData, state.coreMetric);
+  renderSecondaryTransfer(state.resultsData, state.secDataset);
+  renderRobustness(state.resultsData, state.robustMetric);
+  renderDiagnosticsFurtherWork(state.resultsData, state.pcdMetric);
+  renderEfficiency(state.resultsData);
+}
 
-els.webcamToggleBtn.addEventListener("click", () => {
-  if (state.webcamRunning) stopWebcam();
-  else startWebcam();
-});
-
-els.freezeFrameBtn.addEventListener("click", () => freezeWebcamFrame());
-
-els.videoUpload.addEventListener("change", () => {
-  const file = els.videoUpload.files?.[0];
-  els.videoUpload.value = "";
-  if (file) handleVideoUpload(file);
-});
-
-els.videoPlayBtn.addEventListener("click", () => {
-  if (els.clipVideo.paused) {
-    els.clipVideo.play();
-    els.videoPlayBtn.textContent = "Pause";
-  } else {
+/* ==========================================================================
+ * Navigation & Event Bindings
+ * ========================================================================== */
+function switchTab(tab) {
+  if (state.tab === "webcam" && tab !== "webcam" && state.webcamRunning) stopWebcam();
+  if (state.tab === "video" && tab !== "video" && !els.clipVideo.paused) {
     els.clipVideo.pause();
+    els.clipVideoRaw.pause();
     els.videoPlayBtn.textContent = "Play";
   }
-});
-
-els.clipVideo.addEventListener("ended", () => {
-  els.videoPlayBtn.textContent = "Play";
-});
-
-els.videoScrubber.addEventListener("input", () => {
-  if (!state.videoData) return;
-  const dur = state.videoData.duration_sec || els.clipVideo.duration || 1;
-  els.clipVideo.currentTime = (Number(els.videoScrubber.value) / 1000) * dur;
-  syncVideoOverlay(true);
-});
-
-function stepSampledFrame(delta) {
-  if (!state.videoData || !state.videoData.frames.length) return;
-  els.clipVideo.pause();
-  els.videoPlayBtn.textContent = "Play";
-  const frames = state.videoData.frames;
-  const next = Math.max(0, Math.min(frames.length - 1, (state.videoFrameIdx < 0 ? 0 : state.videoFrameIdx) + delta));
-  const dur = state.videoData.duration_sec || els.clipVideo.duration || 1;
-  els.clipVideo.currentTime = frames[next].t;
-  els.videoScrubber.value = String(Math.round((frames[next].t / dur) * 1000));
-  syncVideoOverlay(true);
+  state.tab = tab;
+  for (const btn of els.navTabs) {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+  for (const [key, sec] of Object.entries(els.views)) {
+    sec.classList.toggle("is-active", key === tab);
+  }
+  if (tab === "workbench") {
+    stageLeft._syncCanvasSize();
+    if (state.wbMode === "compare") stageRight._syncCanvasSize();
+  } else if (tab === "video") {
+    stageVideo._syncCanvasSize();
+    if (state.videoFilter === "compare") stageVideoRaw._syncCanvasSize();
+  } else if (tab === "webcam") {
+    stageWebcam._syncCanvasSize();
+  } else if (tab === "results") {
+    ensureResultsLoaded();
+  }
 }
 
-els.videoPrevBtn.addEventListener("click", () => stepSampledFrame(-1));
-els.videoNextBtn.addEventListener("click", () => stepSampledFrame(1));
+function bindEvents() {
+  els.navTabs.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  els.wbModeBtns.forEach((btn) => btn.addEventListener("click", () => setWbMode(btn.dataset.wbMode)));
+  els.stageBannerClose.addEventListener("click", hideBanner);
 
-// Drag-and-drop photos or videos directly onto the optical stage
-els.stageWell.addEventListener("dragover", (ev) => {
-  ev.preventDefault();
-  els.stageWell.classList.add("is-dragover");
-});
-els.stageWell.addEventListener("dragleave", () => {
-  els.stageWell.classList.remove("is-dragover");
-});
-els.stageWell.addEventListener("drop", async (ev) => {
-  ev.preventDefault();
-  els.stageWell.classList.remove("is-dragover");
-  const file = ev.dataTransfer?.files?.[0];
-  if (!file) return;
-  if (file.type.startsWith("video/")) {
-    switchMode("video");
-    await handleVideoUpload(file);
-  } else if (file.type.startsWith("image/")) {
-    switchMode("image");
+  els.sampleSelect.addEventListener("change", async () => {
+    const sid = els.sampleSelect.value;
+    if (!sid) return;
+    if (!state.gpuMode) {
+      const matchingPreset = state.storyPresets.find((p) => p.sample_id === sid);
+      if (matchingPreset) {
+        await applyStoryPreset(matchingPreset);
+      } else {
+        showBanner("Offline replay mode supports the Story Presets on the left.");
+      }
+      return;
+    }
+    state.activePresetId = null;
+    highlightPreset(null);
+    const sample = state.samples.find((s) => s.id === sid);
+    if (!sample) return;
+    const resp = await fetch(sample.url);
+    if (!resp.ok) return;
+    const blob = await resp.blob();
+    const useGt = sample.dataset === "GOO-Real" && sample.gt_boxes?.length;
+    await detectAndPredictBlob(blob, useGt ? sample.gt_boxes : null, sample.gt_gaze || [], sample.label);
+  });
+
+  els.imageUpload.addEventListener("change", async () => {
+    const file = els.imageUpload.files?.[0];
+    els.imageUpload.value = "";
+    if (!file) return;
+    if (!state.gpuMode) {
+      showBanner("Live upload is disabled in --no-gpu offline replay mode.");
+      return;
+    }
+    state.activePresetId = null;
+    highlightPreset(null);
     els.sampleSelect.value = "";
-    await loadImageBlob(file, { autoDetect: true });
-  }
-});
+    await detectAndPredictBlob(file, null, [], file.name);
+  });
 
-// Keyboard Delete/Backspace removes selected head box in Image mode
-window.addEventListener("keydown", (ev) => {
-  if (state.mode !== "image" || stage.selectedIndex < 0) return;
-  if (ev.target && ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName)) return;
-  if (ev.key === "Delete" || ev.key === "Backspace") {
-    ev.preventDefault();
-    state.imageBoxes.splice(stage.selectedIndex, 1);
-    stage.selectedIndex = -1;
-    stage.pinnedSoloIndex = -1;
-    runImagePredict();
-  }
-});
+  els.detectBtn.addEventListener("click", async () => {
+    if (state.imageBlob && state.gpuMode) {
+      await detectAndPredictBlob(state.imageBlob, null, state.gtGaze, els.wbSubtitle.textContent);
+    }
+  });
 
-/* ==================== BOOTSTRAP ==================== */
+  els.clearBoxesBtn.addEventListener("click", () => {
+    state.imageBoxes = [];
+    state.leftPred = null;
+    state.rightPred = null;
+    renderWorkbenchPanes();
+  });
+
+  els.drawBoxBtn.addEventListener("click", () => {
+    const next = !stageLeft.drawMode;
+    stageLeft.setDrawMode(next);
+    stageRight.setDrawMode(next);
+    els.drawBoxBtn.classList.toggle("btn-active", next);
+  });
+
+  [els.leftModelSelect, els.rightModelSelect, els.leftPromptToggle, els.rightPromptToggle].forEach((el) => {
+    el.addEventListener("change", () => {
+      if (state.gpuMode && state.imageBlob) scheduleWorkbenchPredict(0);
+    });
+  });
+
+  els.leftGammaSlider.addEventListener("input", () => {
+    els.leftGammaVal.textContent = Number(els.leftGammaSlider.value).toFixed(2);
+    if (state.gpuMode && state.imageBlob) scheduleWorkbenchPredict(120);
+  });
+
+  els.rightGammaSlider.addEventListener("input", () => {
+    els.rightGammaVal.textContent = Number(els.rightGammaSlider.value).toFixed(2);
+    if (state.gpuMode && state.imageBlob) scheduleWorkbenchPredict(120);
+  });
+
+  [els.vectorsToggle, els.heatmapToggle, els.gtToggle, els.opacitySlider].forEach((el) => {
+    el.addEventListener("input", syncDisplayOptions);
+    el.addEventListener("change", syncDisplayOptions);
+  });
+
+  els.exportImageBtn.addEventListener("click", () => {
+    const url = stageLeft.exportPng();
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gazelle_workbench.png";
+    a.click();
+  });
+
+  // Video bindings
+  els.videoFilterBtns.forEach((btn) =>
+    btn.addEventListener("click", () => setVideoFilterMode(btn.dataset.vfilt))
+  );
+
+  els.loadVideoReplayBtn.addEventListener("click", async () => {
+    try {
+      const resp = await fetch("/api/replays/video_childplay_uwtf");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      loadVideoPayload(await resp.json());
+    } catch (err) {
+      els.videoTelemetry.textContent = `Replay load failed: ${err.message}`;
+    }
+  });
+
+  els.videoUpload.addEventListener("change", async () => {
+    const file = els.videoUpload.files?.[0];
+    els.videoUpload.value = "";
+    if (!file) return;
+    if (!state.gpuMode) {
+      els.videoTelemetry.textContent = "Disabled in --no-gpu mode";
+      return;
+    }
+    els.videoTelemetry.textContent = "Processing clip...";
+    const fd = new FormData();
+    fd.append("video", file);
+    fd.append("model_id", els.videoModelSelect.value);
+    fd.append("sample_fps", els.videoFpsSelect.value);
+    fd.append("pcd_gamma", els.videoGammaInput.value);
+    try {
+      const resp = await fetch("/api/video/process", { method: "POST", body: fd });
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).detail || `HTTP ${resp.status}`);
+      loadVideoPayload(await resp.json());
+    } catch (err) {
+      els.videoTelemetry.textContent = `Error: ${err.message}`;
+    }
+  });
+
+  els.videoPlayBtn.addEventListener("click", () => {
+    if (!state.videoData) return;
+    if (els.clipVideo.paused) {
+      els.clipVideo.play();
+      if (state.videoFilter === "compare") {
+        els.clipVideoRaw.currentTime = els.clipVideo.currentTime;
+        els.clipVideoRaw.play();
+      }
+      els.videoPlayBtn.textContent = "Pause";
+      tickVideoLoop();
+    } else {
+      els.clipVideo.pause();
+      els.clipVideoRaw.pause();
+      cancelAnimationFrame(state.videoRafId);
+      els.videoPlayBtn.textContent = "Play";
+    }
+  });
+
+  els.clipVideo.addEventListener("ended", () => {
+    els.clipVideoRaw.pause();
+    els.videoPlayBtn.textContent = "Play";
+  });
+
+  const seekToFrame = (idx) => {
+    if (!state.videoData?.frames?.length) return;
+    const clamped = Math.max(0, Math.min(idx, state.videoData.frames.length - 1));
+    const t = state.videoData.frames[clamped].t;
+    els.clipVideo.currentTime = t;
+    els.clipVideoRaw.currentTime = t;
+    const dur = els.clipVideo.duration || state.videoData.duration_sec || 1;
+    els.videoScrubber.value = String(Math.round((t / dur) * 1000));
+    renderVideoFrameAtIndex(clamped);
+  };
+
+  els.videoPrevBtn.addEventListener("click", () => seekToFrame(state.videoFrameIdx - 1));
+  els.videoNextBtn.addEventListener("click", () => seekToFrame(state.videoFrameIdx + 1));
+  els.videoScrubber.addEventListener("input", () => {
+    if (!state.videoData) return;
+    const dur = els.clipVideo.duration || state.videoData.duration_sec || 1;
+    const t = (Number(els.videoScrubber.value) / 1000) * dur;
+    els.clipVideo.currentTime = t;
+    els.clipVideoRaw.currentTime = t;
+    renderVideoFrameAtIndex(nearestVideoFrame(t));
+  });
+
+  els.exportVideoFrameBtn.addEventListener("click", () => {
+    const url = stageVideo.exportPng(els.clipVideo);
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gazelle_video_f${state.videoFrameIdx + 1}.png`;
+    a.click();
+  });
+
+  // Webcam bindings
+  els.webcamToggleBtn.addEventListener("click", () => {
+    if (state.webcamRunning) stopWebcam();
+    else startWebcam();
+  });
+  els.webcamGammaSlider.addEventListener("input", () => {
+    els.webcamGammaVal.textContent = Number(els.webcamGammaSlider.value).toFixed(2);
+  });
+  els.freezeFrameBtn.addEventListener("click", async () => {
+    if (!els.webcamVideo.videoWidth) return;
+    const c = document.createElement("canvas");
+    c.width = els.webcamVideo.videoWidth;
+    c.height = els.webcamVideo.videoHeight;
+    c.getContext("2d").drawImage(els.webcamVideo, 0, 0);
+    const boxes = state.webcamLastPred?.boxes || [];
+    stopWebcam();
+    c.toBlob(async (blob) => {
+      if (!blob) return;
+      switchTab("workbench");
+      await detectAndPredictBlob(blob, boxes.length ? boxes : null, [], "Frozen webcam frame");
+    }, "image/jpeg", 0.92);
+  });
+
+  // Results sub-tabs & metric toggles
+  els.subtabBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.subtab;
+      els.subtabBtns.forEach((b) => {
+        const active = b.dataset.subtab === target;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll(".subtab-panel").forEach((p) => {
+        p.classList.toggle("is-active", p.id === `subtab-${target}`);
+      });
+    })
+  );
+
+  els.coreMetricBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.coreMetric = btn.dataset.metric;
+      els.coreMetricBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderCoreBackbones(state.resultsData, state.coreMetric);
+    })
+  );
+
+  els.secDsBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.secDataset = btn.dataset.ds;
+      els.secDsBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderSecondaryTransfer(state.resultsData, state.secDataset);
+    })
+  );
+
+  els.robustMetricBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.robustMetric = btn.dataset.metric;
+      els.robustMetricBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderRobustness(state.resultsData, state.robustMetric);
+    })
+  );
+
+  els.pcdMetricBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.pcdMetric = btn.dataset.metric;
+      els.pcdMetricBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderDiagnosticsFurtherWork(state.resultsData, state.pcdMetric);
+    })
+  );
+}
 
 async function init() {
+  bindEvents();
+  syncDisplayOptions();
   try {
     const resp = await fetch("/api/models");
     const data = await resp.json();
+    state.gpuMode = Boolean(data.gpu_mode);
     state.models = data.models || [];
     state.samples = data.samples || [];
-    state.activeModelId = data.active_model_id || state.models[0]?.id || "";
-    els.devicePill.textContent = data.device || "CPU";
+    state.storyPresets = data.story_presets || [];
+    state.replays = data.replays || [];
 
-    // Populate grouped model selector
-    els.modelSelect.innerHTML = "";
-    const groups = new Map();
-    for (const m of state.models) {
-      if (!groups.has(m.group)) groups.set(m.group, []);
-      groups.get(m.group).push(m);
-    }
-    for (const [groupName, items] of groups.entries()) {
-      const og = document.createElement("optgroup");
-      og.label = groupName;
-      for (const m of items) {
-        const opt = document.createElement("option");
-        opt.value = m.id;
-        opt.textContent = m.label;
-        if (m.id === state.activeModelId) opt.selected = true;
-        og.appendChild(opt);
-      }
-      els.modelSelect.appendChild(og);
-    }
-    updateModelMeta();
+    els.devicePillText.textContent = data.device || "Unknown";
+    els.devicePill.classList.add(state.gpuMode ? "is-live" : "is-offline");
 
-    // Populate bundled sample scenes
-    for (const s of state.samples) {
-      const opt = document.createElement("option");
-      opt.value = s.id;
-      opt.textContent = s.label;
-      els.sampleSelect.appendChild(opt);
+    const defaultId = data.active_model_id || state.models[0]?.id;
+    populateSelectWithModels(els.leftModelSelect, defaultId);
+    populateSelectWithModels(els.rightModelSelect, "clip_vitb16");
+    populateSelectWithModels(els.videoModelSelect, defaultId);
+    populateSelectWithModels(els.webcamModelSelect, defaultId);
+    populateSamples();
+    renderStoryPresets();
+
+    if (state.replays.some((r) => r.id === "video_childplay_uwtf")) {
+      els.loadVideoReplayBtn.hidden = false;
     }
 
-    // Open immediately on the first bundled multi-person sample so the stage is alive
-    if (state.samples.length) {
-      els.sampleSelect.value = state.samples[0].id;
-      const sResp = await fetch(state.samples[0].url);
-      if (sResp.ok) {
-        await loadImageBlob(await sResp.blob(), { autoDetect: true });
-      }
-    } else {
-      syncPeopleList();
+    if (!state.gpuMode) {
+      els.detectBtn.disabled = true;
+      els.clearBoxesBtn.disabled = true;
+      els.drawBoxBtn.disabled = true;
+      els.webcamToggleBtn.disabled = true;
+      stageLeft.setEditable(false);
+      stageRight.setEditable(false);
+    }
+
+    // Boot directly into the flagship Compare story preset!
+    if (state.storyPresets.length) {
+      await applyStoryPreset(state.storyPresets[0]);
     }
   } catch (err) {
-    showBanner(`Failed to initialize app: ${err.message}`, { isError: true });
+    showBanner(`Failed to initialize Studio: ${err.message}`);
   }
 }
 

@@ -4,167 +4,496 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gaze-LLE Studio</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%231D5CD6' stroke-width='4'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%231D5CD6'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%231D4ED8' stroke-width='4'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%231D4ED8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-title">Gaze-LLE Studio</span>
-        </div>
-        <nav class="mode-tabs" role="tablist" aria-label="Workspace mode">
-          <button class="mode-tab is-active" data-mode="image" role="tab" aria-selected="true">Image</button>
-          <button class="mode-tab" data-mode="webcam" role="tab" aria-selected="false">Webcam</button>
-          <button class="mode-tab" data-mode="video" role="tab" aria-selected="false">Video</button>
-        </nav>
-      </div>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-title">Gaze-LLE Studio</span>
+      <span class="brand-meta">CVPR 2025 · arXiv:2412.09586</span>
+    </div>
+    <nav class="topbar-nav" role="tablist" aria-label="Primary views">
+      <button type="button" class="nav-tab is-active" data-tab="workbench" role="tab" aria-selected="true">Workbench</button>
+      <button type="button" class="nav-tab" data-tab="video" role="tab" aria-selected="false">Video</button>
+      <button type="button" class="nav-tab" data-tab="webcam" role="tab" aria-selected="false">Webcam</button>
+      <button type="button" class="nav-tab" data-tab="results" role="tab" aria-selected="false">Results</button>
+    </nav>
+    <div class="topbar-status">
+      <span id="devicePill" class="hw-pill">
+        <span class="hw-dot" aria-hidden="true"></span>
+        <span id="devicePillText">Checking runtime...</span>
+      </span>
+    </div>
+  </header>
 
-      <div class="topbar-right">
-        <label class="model-picker">
-          <span class="field-label">Model</span>
-          <select id="modelSelect" aria-label="Model checkpoint"></select>
-        </label>
-        <span id="modelStatus" class="status-note" aria-live="polite"></span>
-        <span id="devicePill" class="device-pill mono">Loading...</span>
-      </div>
-    </header>
-
-    <main class="workspace">
-      <section class="stage-column">
-        <div id="stageWell" class="stage-well" aria-label="Optical viewport">
-          <video id="webcamVideo" class="hidden-media" playsinline muted></video>
-          <video id="clipVideo" class="clip-video" playsinline preload="auto"></video>
-          <canvas id="stageCanvas" class="stage-canvas"></canvas>
-
-          <div id="emptyPrompt" class="empty-prompt">
-            <p class="empty-title">Drop a photo here or pick a sample scene</p>
-            <p class="empty-sub">Drag on the image at any time to draw a head box manually.</p>
+  <main class="workspace">
+    <!-- WORKBENCH VIEW (Image Compare / Single) -->
+    <section id="view-workbench" class="view view-workbench is-active" role="tabpanel">
+      <aside class="control-rail" aria-label="Workbench controls">
+        <div class="rail-section">
+          <div class="field-row">
+            <span class="field-label">Mode</span>
+            <div class="seg-group" id="wbModeGroup" role="group" aria-label="Workbench mode">
+              <button type="button" class="seg-btn is-active" data-wb-mode="compare" aria-pressed="true">Compare</button>
+              <button type="button" class="seg-btn" data-wb-mode="single" aria-pressed="false">Single</button>
+            </div>
           </div>
-
-          <div id="stageBanner" class="stage-banner" role="status" aria-live="polite" hidden>
-            <span id="stageBannerText"></span>
-            <button id="stageBannerAction" class="banner-action" hidden></button>
-            <button id="stageBannerClose" class="banner-close" aria-label="Dismiss">&times;</button>
-          </div>
-        </div>
-
-        <!-- Image mode footer bar -->
-        <div id="imageBar" class="transport-bar">
-          <div class="bar-group">
-            <label class="btn btn-primary">
+          <label class="field">
+            <span class="field-label">Scene</span>
+            <select id="sampleSelect" aria-label="Sample scene">
+              <option value="">Select sample scene</option>
+            </select>
+          </label>
+          <div class="btn-row">
+            <label class="btn btn-primary btn-grow">
               Upload photo
               <input id="imageUpload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
             </label>
-            <select id="sampleSelect" class="select-compact" aria-label="Sample scene">
-              <option value="">Sample scenes</option>
-            </select>
-            <button id="detectBtn" class="btn">Auto-detect</button>
-            <button id="clearBoxesBtn" class="btn">Clear</button>
-            <button id="exportImageBtn" class="btn">Save PNG</button>
+            <button type="button" id="detectBtn" class="btn">Detect</button>
+            <button type="button" id="clearBoxesBtn" class="btn">Clear</button>
           </div>
-          <div id="imageTelemetry" class="telemetry mono">Ready</div>
         </div>
 
-        <!-- Webcam mode footer bar -->
-        <div id="webcamBar" class="transport-bar" hidden>
-          <div class="bar-group">
-            <button id="webcamToggleBtn" class="btn btn-primary">Start camera</button>
-            <button id="freezeFrameBtn" class="btn" disabled>Freeze frame</button>
-            <span id="webcamHint" class="hint-text"></span>
+        <div class="rail-section">
+          <div class="section-head">
+            <span class="section-title">Story Presets</span>
           </div>
-          <div id="webcamTelemetry" class="telemetry mono">Camera stopped</div>
+          <div id="presetList" class="preset-list"></div>
         </div>
 
-        <!-- Video mode footer bar -->
-        <div id="videoBar" class="transport-bar transport-bar-video" hidden>
-          <div class="video-top-row">
-            <div class="bar-group">
-              <label class="btn btn-primary">
-                Upload video
-                <input id="videoUpload" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
-              </label>
-              <label class="inline-select">
-                <span class="field-label">Sample</span>
-                <select id="videoFpsSelect" class="select-compact" aria-label="Sample rate">
-                  <option value="4">4 FPS</option>
-                  <option value="6" selected>6 FPS</option>
-                  <option value="10">10 FPS</option>
-                </select>
-              </label>
-              <button id="videoPlayBtn" class="btn" disabled>Play</button>
-              <button id="videoPrevBtn" class="btn btn-icon" disabled title="Previous sampled frame" aria-label="Previous frame">&lsaquo;</button>
-              <button id="videoNextBtn" class="btn btn-icon" disabled title="Next sampled frame" aria-label="Next frame">&rsaquo;</button>
-              <button id="exportVideoFrameBtn" class="btn" disabled>Save frame</button>
+        <div class="rail-section" id="leftCtrlSection">
+          <div class="section-head">
+            <span class="section-title" id="leftCtrlHeading">Left Pane</span>
+          </div>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <select id="leftModelSelect" aria-label="Left model checkpoint"></select>
+          </label>
+          <label class="check-row">
+            <span>Head prompt</span>
+            <input id="leftPromptToggle" type="checkbox" checked>
+          </label>
+          <label class="slider-field">
+            <div class="slider-labels">
+              <span>PCD guidance gamma</span>
+              <span id="leftGammaVal" class="mono">0.00</span>
             </div>
-            <div id="videoTelemetry" class="telemetry mono">Max 30 s, 50 MB</div>
+            <input id="leftGammaSlider" type="range" min="-0.25" max="2.50" step="0.25" value="0">
+          </label>
+        </div>
+
+        <div class="rail-section" id="rightCtrlSection">
+          <div class="section-head">
+            <span class="section-title">Right Pane</span>
+          </div>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <select id="rightModelSelect" aria-label="Right model checkpoint"></select>
+          </label>
+          <label class="check-row">
+            <span>Head prompt</span>
+            <input id="rightPromptToggle" type="checkbox" checked>
+          </label>
+          <label class="slider-field">
+            <div class="slider-labels">
+              <span>PCD guidance gamma</span>
+              <span id="rightGammaVal" class="mono">1.50</span>
+            </div>
+            <input id="rightGammaSlider" type="range" min="-0.25" max="2.50" step="0.25" value="1.5">
+          </label>
+        </div>
+
+        <div class="rail-section">
+          <div class="section-head">
+            <span class="section-title">Display</span>
+          </div>
+          <label class="check-row">
+            <span>Gaze vectors</span>
+            <input id="vectorsToggle" type="checkbox" checked>
+          </label>
+          <label class="check-row">
+            <span>Heatmap overlay</span>
+            <input id="heatmapToggle" type="checkbox" checked>
+          </label>
+          <label class="check-row">
+            <span>Ground truth target</span>
+            <input id="gtToggle" type="checkbox" checked>
+          </label>
+          <label class="slider-field">
+            <div class="slider-labels">
+              <span>Heatmap opacity</span>
+              <span id="opacityVal" class="mono">65%</span>
+            </div>
+            <input id="opacitySlider" type="range" min="0" max="100" value="65">
+          </label>
+        </div>
+
+        <div class="rail-section rail-people">
+          <div class="section-head">
+            <span class="section-title">People <span id="peopleCount" class="count-pill mono">0</span></span>
+            <button type="button" id="drawBoxBtn" class="btn btn-small">+ Draw box</button>
+          </div>
+          <p class="help-line">Hover a row or reticle to solo its heatmap. Drag on either canvas to edit boxes.</p>
+          <ul id="peopleList" class="people-list"></ul>
+        </div>
+      </aside>
+
+      <div class="stage">
+        <div class="telemetry-bar">
+          <div id="wbSubtitle" class="tele-summary">Select a story preset or drop a photo to compare checkpoints.</div>
+          <div class="tele-actions">
+            <span id="wbTelemetry" class="mono tele-meta">Ready</span>
+            <button type="button" id="exportImageBtn" class="btn btn-small">Save PNG</button>
+          </div>
+        </div>
+
+        <div id="stageBanner" class="stage-banner" role="status" aria-live="polite" hidden>
+          <span id="stageBannerText"></span>
+          <button type="button" id="stageBannerAction" class="btn btn-small" hidden></button>
+          <button type="button" id="stageBannerClose" class="banner-close" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <div id="panesGrid" class="panes-grid is-compare">
+          <article class="visual-pane" id="paneLeft">
+            <header class="pane-header">
+              <span id="paneLeftTitle" class="pane-title">Left</span>
+              <span id="paneLeftStats" class="pane-stats mono"></span>
+            </header>
+            <div class="canvas-well">
+              <canvas id="canvasLeft" class="stage-canvas"></canvas>
+            </div>
+          </article>
+
+          <article class="visual-pane" id="paneRight">
+            <header class="pane-header">
+              <span id="paneRightTitle" class="pane-title">Right</span>
+              <span id="paneRightStats" class="pane-stats mono"></span>
+            </header>
+            <div class="canvas-well">
+              <canvas id="canvasRight" class="stage-canvas"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="inspector-bar" aria-live="polite">
+          <div id="wbInspector" class="inspector-content mono">
+            Hover or click a head reticle to inspect predicted target, entropy, In/Out score, and ground-truth L2 delta.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIDEO VIEW -->
+    <section id="view-video" class="view view-workbench" role="tabpanel">
+      <aside class="control-rail" aria-label="Video controls">
+        <div class="rail-section">
+          <div class="section-head">
+            <span class="section-title">Clip Source</span>
+          </div>
+          <label class="btn btn-primary btn-block">
+            Upload video (max 30 s, 50 MB)
+            <input id="videoUpload" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+          </label>
+          <button type="button" id="loadVideoReplayBtn" class="btn btn-block" hidden>Load ChildPlay Replay</button>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <select id="videoModelSelect" aria-label="Video model checkpoint"></select>
+          </label>
+          <div class="field-grid-2">
+            <label class="field">
+              <span class="field-label">Sample FPS</span>
+              <select id="videoFpsSelect">
+                <option value="4">4 FPS</option>
+                <option value="6" selected>6 FPS</option>
+                <option value="10">10 FPS</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">PCD gamma</span>
+              <input id="videoGammaInput" type="number" min="0" max="2.5" step="0.25" value="0.00">
+            </label>
+          </div>
+        </div>
+
+        <div class="rail-section">
+          <div class="section-head">
+            <span class="section-title">Temporal Filter (UWTF)</span>
+          </div>
+          <div class="seg-group seg-block" id="videoFilterGroup" role="group">
+            <button type="button" class="seg-btn" data-vfilt="raw" aria-pressed="false">Raw</button>
+            <button type="button" class="seg-btn is-active" data-vfilt="uwtf" aria-pressed="true">Window UWTF</button>
+            <button type="button" class="seg-btn" data-vfilt="compare" aria-pressed="false">Compare</button>
+          </div>
+          <p class="help-line">Entropy-weighted temporal logit fusion reduces frame-to-frame target jitter and In/Out flicker along tracked heads.</p>
+          <dl class="metric-kv mono" id="videoSmoothMetrics">
+            <dt>Raw jitter</dt><dd id="vidRawJitter">-</dd>
+            <dt>UWTF jitter</dt><dd id="vidUwtfJitter">-</dd>
+            <dt>Raw In/Out flips</dt><dd id="vidRawFlips">-</dd>
+            <dt>UWTF In/Out flips</dt><dd id="vidUwtfFlips">-</dd>
+          </dl>
+        </div>
+
+        <div class="rail-section rail-people">
+          <div class="section-head">
+            <span class="section-title">Tracked People</span>
+          </div>
+          <ul id="videoPeopleList" class="people-list"></ul>
+        </div>
+      </aside>
+
+      <div class="stage">
+        <div class="telemetry-bar">
+          <div class="tele-summary" id="videoSubtitle">Upload a short clip or load the recorded ChildPlay clip to inspect temporal UWTF filtering.</div>
+          <div class="tele-actions">
+            <span id="videoTelemetry" class="mono tele-meta">No clip loaded</span>
+            <button type="button" id="exportVideoFrameBtn" class="btn btn-small" disabled>Save frame</button>
+          </div>
+        </div>
+
+        <div id="videoPanesGrid" class="panes-grid">
+          <article class="visual-pane" id="videoPanePrimary">
+            <header class="pane-header">
+              <span id="videoPanePrimaryTitle" class="pane-title">Window UWTF</span>
+              <span id="videoPanePrimaryStats" class="pane-stats mono"></span>
+            </header>
+            <div class="canvas-well">
+              <video id="clipVideo" class="clip-video" playsinline preload="auto"></video>
+              <canvas id="canvasVideo" class="stage-canvas"></canvas>
+            </div>
+          </article>
+
+          <article class="visual-pane" id="videoPaneSecondary" hidden>
+            <header class="pane-header">
+              <span class="pane-title">Raw Frame-by-Frame</span>
+              <span id="videoPaneSecondaryStats" class="pane-stats mono"></span>
+            </header>
+            <div class="canvas-well">
+              <video id="clipVideoRaw" class="clip-video" playsinline muted preload="auto"></video>
+              <canvas id="canvasVideoRaw" class="stage-canvas"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="scrubber-bar">
+          <div class="bar-group">
+            <button type="button" id="videoPlayBtn" class="btn btn-primary btn-small" disabled>Play</button>
+            <button type="button" id="videoPrevBtn" class="btn btn-small" disabled aria-label="Previous frame">&lsaquo;</button>
+            <button type="button" id="videoNextBtn" class="btn btn-small" disabled aria-label="Next frame">&rsaquo;</button>
           </div>
           <div class="scrubber-wrap">
             <input id="videoScrubber" class="scrubber" type="range" min="0" max="1000" value="0" disabled aria-label="Video timeline">
             <canvas id="inoutStrip" class="inout-strip" height="6" aria-hidden="true"></canvas>
           </div>
+          <span id="videoTimeReadout" class="mono tele-meta">0.0s</span>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <aside class="inspector" aria-label="Inspector">
-        <section class="panel-section">
+    <!-- WEBCAM VIEW -->
+    <section id="view-webcam" class="view view-workbench" role="tabpanel">
+      <aside class="control-rail" aria-label="Webcam controls">
+        <div class="rail-section">
           <div class="section-head">
-            <h2 class="section-title">Display &amp; prompt</h2>
+            <span class="section-title">Live Stream</span>
           </div>
-
-          <label class="toggle-row">
+          <div class="btn-row">
+            <button type="button" id="webcamToggleBtn" class="btn btn-primary btn-grow">Start camera</button>
+            <button type="button" id="freezeFrameBtn" class="btn" disabled>Freeze</button>
+          </div>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <select id="webcamModelSelect" aria-label="Webcam model checkpoint"></select>
+          </label>
+          <label class="check-row">
+            <span>Online Causal UWTF</span>
+            <input id="webcamUwtfToggle" type="checkbox" checked>
+          </label>
+          <label class="check-row">
             <span>Head prompt</span>
-            <input id="headPromptToggle" type="checkbox" checked>
+            <input id="webcamPromptToggle" type="checkbox" checked>
           </label>
-          <p class="help-line">Uncheck to run with <code class="mono">disable_head_prompt=True</code> and watch scene saliency take over.</p>
-
-          <label class="toggle-row">
-            <span>Gaze vectors</span>
-            <input id="vectorsToggle" type="checkbox" checked>
-          </label>
-
-          <label class="toggle-row">
-            <span>Heatmap overlay</span>
-            <input id="heatmapToggle" type="checkbox" checked>
-          </label>
-
-          <label class="slider-row">
+          <label class="slider-field">
             <div class="slider-labels">
-              <span>Heatmap opacity</span>
-              <span id="opacityValue" class="mono">65%</span>
+              <span>PCD guidance gamma</span>
+              <span id="webcamGammaVal" class="mono">0.00</span>
             </div>
-            <input id="opacitySlider" type="range" min="0" max="100" value="65">
+            <input id="webcamGammaSlider" type="range" min="0" max="2.0" step="0.25" value="0">
           </label>
-        </section>
-
-        <section class="panel-section panel-people">
+          <p id="webcamHint" class="help-line">Freeze captures the current frame and boxes straight into Workbench Compare.</p>
+        </div>
+        <div class="rail-section rail-people">
           <div class="section-head">
-            <h2 class="section-title">People <span id="peopleCount" class="count-pill mono">0</span></h2>
-            <button id="drawBoxBtn" class="btn btn-small">+ Draw box</button>
+            <span class="section-title">Live People</span>
           </div>
-          <p id="peopleHint" class="help-line">Hover a row or reticle to solo its heatmap. Click to pin.</p>
-          <ul id="peopleList" class="people-list"></ul>
-        </section>
-
-        <section class="panel-section panel-meta">
-          <div class="section-head">
-            <h2 class="section-title">Model details</h2>
-          </div>
-          <dl class="meta-grid mono">
-            <dt>Backbone</dt><dd id="metaBackbone">-</dd>
-            <dt>Feature grid</dt><dd id="metaGrid">-</dd>
-            <dt>Decoder params</dt><dd id="metaParams">-</dd>
-            <dt>In/Out head</dt><dd id="metaInout">-</dd>
-          </dl>
-        </section>
+          <ul id="webcamPeopleList" class="people-list"></ul>
+        </div>
       </aside>
-    </main>
-  </div>
+
+      <div class="stage">
+        <div class="telemetry-bar">
+          <div class="tele-summary">Real-time WebSocket gaze estimation with optional online causal UWTF logit smoothing.</div>
+          <div class="tele-actions">
+            <span id="webcamTelemetry" class="mono tele-meta">Camera stopped</span>
+          </div>
+        </div>
+        <div class="panes-grid">
+          <article class="visual-pane">
+            <header class="pane-header">
+              <span class="pane-title">Live Camera</span>
+              <span id="webcamPaneStats" class="pane-stats mono"></span>
+            </header>
+            <div class="canvas-well">
+              <video id="webcamVideo" class="hidden-media" playsinline muted></video>
+              <canvas id="canvasWebcam" class="stage-canvas"></canvas>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESULTS VIEW (5 interactive SVG sub-tabs) -->
+    <section id="view-results" class="view view-results" role="tabpanel">
+      <div class="subtab-bar">
+        <div class="subtab-nav" role="tablist" aria-label="Result figures">
+          <button type="button" class="subtab-btn is-active" data-subtab="core" role="tab" aria-selected="true">Core &amp; Backbones</button>
+          <button type="button" class="subtab-btn" data-subtab="secondary" role="tab" aria-selected="false">Secondary &amp; OOD</button>
+          <button type="button" class="subtab-btn" data-subtab="robustness" role="tab" aria-selected="false">Depth &amp; Robustness</button>
+          <button type="button" class="subtab-btn" data-subtab="further" role="tab" aria-selected="false">Diagnostics &amp; Further Work</button>
+          <button type="button" class="subtab-btn" data-subtab="efficiency" role="tab" aria-selected="false">Efficiency &amp; Latency</button>
+        </div>
+        <span id="resultsSourceBadge" class="results-source mono"></span>
+      </div>
+
+      <div class="results-body">
+        <div id="subtab-core" class="subtab-panel is-active" role="tabpanel">
+          <div class="figure-header">
+            <div>
+              <h2>GazeFollow Core Reproduction &amp; Frozen Backbone Comparison</h2>
+              <p class="figure-caption">GazeFollow test split (4,782 heads). Gate 1 official checkpoints match CVPR 2025 Table 1; frozen DINOv2 backbones outperform CLIP, SigLIP, and MAE with 2.7M–2.9M trainable decoder parameters.</p>
+            </div>
+            <div class="seg-group" id="coreMetricToggle">
+              <button type="button" class="seg-btn is-active" data-metric="auc">AUC</button>
+              <button type="button" class="seg-btn" data-metric="avg_l2">Avg L2</button>
+              <button type="button" class="seg-btn" data-metric="min_l2">Min L2</button>
+            </div>
+          </div>
+          <div class="results-grid-2">
+            <div class="chart-frame">
+              <div class="frame-title">Final Test Metrics vs Published References</div>
+              <div id="chart-core" class="svg-host"></div>
+            </div>
+            <div class="chart-frame">
+              <div class="frame-title">15-Epoch Validation Convergence</div>
+              <div id="chart-curves" class="svg-host"></div>
+            </div>
+          </div>
+          <div class="table-frame">
+            <table id="table-core" class="booktabs"></table>
+          </div>
+        </div>
+
+        <div id="subtab-secondary" class="subtab-panel" role="tabpanel">
+          <div class="figure-header">
+            <div>
+              <h2>Cross-Dataset Evaluation: GOO-Real OOD, VideoAttentionTarget, and ChildPlay</h2>
+              <p class="figure-caption">Out-of-domain retail shelves (GOO-Real) widen the DINOv2 vs CLIP/SigLIP gap from ~2.2 AUC points on GazeFollow to 9.5–10.1 AUC points.</p>
+            </div>
+            <div class="seg-group" id="secondaryDatasetToggle">
+              <button type="button" class="seg-btn is-active" data-ds="gooreal">GOO-Real OOD</button>
+              <button type="button" class="seg-btn" data-ds="vat">VideoAttentionTarget</button>
+              <button type="button" class="seg-btn" data-ds="childplay">ChildPlay</button>
+            </div>
+          </div>
+          <div class="results-grid-2">
+            <div class="chart-frame">
+              <div class="frame-title">Cross-Dataset ROC AUC Comparison</div>
+              <div id="chart-secondary" class="svg-host"></div>
+            </div>
+            <div class="table-frame">
+              <table id="table-secondary" class="booktabs"></table>
+            </div>
+          </div>
+        </div>
+
+        <div id="subtab-robustness" class="subtab-panel" role="tabpanel">
+          <div class="figure-header">
+            <div>
+              <h2>Decoder Depth Ablation &amp; Head-Prompt Perturbation Stress Test</h2>
+              <p class="figure-caption">2 decoder layers match or slightly beat 3 layers; head-box jitter up to 0.25 leaves accuracy flat while dropping or swapping the head prompt degrades L2 sharply.</p>
+            </div>
+            <div class="seg-group" id="robustMetricToggle">
+              <button type="button" class="seg-btn is-active" data-metric="auc">AUC</button>
+              <button type="button" class="seg-btn" data-metric="avg_l2">Avg L2</button>
+            </div>
+          </div>
+          <div class="results-grid-2">
+            <div class="chart-frame">
+              <div class="frame-title">Decoder Depth &amp; No-Prompt Ablation (ViT-B/14)</div>
+              <div id="chart-depth" class="svg-host"></div>
+            </div>
+            <div class="chart-frame">
+              <div class="frame-title">Zero-Shot Perturbation Sensitivity (Clean to Swap)</div>
+              <div id="chart-perturb" class="svg-host"></div>
+            </div>
+          </div>
+          <div class="table-frame">
+            <table id="table-robustness" class="booktabs"></table>
+          </div>
+        </div>
+
+        <div id="subtab-further" class="subtab-panel" role="tabpanel">
+          <div class="figure-header">
+            <div>
+              <h2>Diagnostics &amp; Further Work: Prompt-Contrastive Decoding (PCD) and Temporal UWTF</h2>
+              <p class="figure-caption">Logit-space contrastive guidance against Gaze-LLE's unprompted saliency prior beats published GOO-Real ViT-B/L without retraining, while uncertainty-weighted temporal filtering stabilizes video tracks.</p>
+            </div>
+            <div class="seg-group" id="pcdMetricToggle">
+              <button type="button" class="seg-btn is-active" data-metric="auc">Overall AUC</button>
+              <button type="button" class="seg-btn" data-metric="non_salient_auc">Non-salient AUC</button>
+              <button type="button" class="seg-btn" data-metric="l2">L2 Error</button>
+            </div>
+          </div>
+          <div class="results-grid-2">
+            <div class="chart-frame">
+              <div class="frame-title">Prompt-Contrastive Decoding (PCD) Gamma Sweep</div>
+              <div id="chart-pcd" class="svg-host"></div>
+            </div>
+            <div class="chart-frame">
+              <div class="frame-title">Video Temporal Filtering: Jitter vs L2 Frontier</div>
+              <div id="chart-temporal" class="svg-host"></div>
+            </div>
+          </div>
+          <div class="table-frame">
+            <div class="frame-title" style="margin-bottom:8px;">Pre-LN Decoder Residual-Stream Norm Audit (Official vs Retrained Checkpoints)</div>
+            <table id="table-audit" class="booktabs"></table>
+          </div>
+        </div>
+
+        <div id="subtab-efficiency" class="subtab-panel" role="tabpanel">
+          <div class="figure-header">
+            <div>
+              <h2>Multi-Person Inference Scaling &amp; Single-GPU RTX 3070 Benchmarks</h2>
+              <p class="figure-caption">Single-pass scene encoding keeps total latency nearly flat from 1 to 16 people per frame while per-person cost drops roughly as 1/N.</p>
+            </div>
+          </div>
+          <div class="results-grid-2">
+            <div class="chart-frame">
+              <div class="frame-title">Multi-Person Latency Scaling (RTX 3070 bf16)</div>
+              <div id="chart-latency" class="svg-host"></div>
+            </div>
+            <div class="table-frame">
+              <div class="frame-title" style="margin-bottom:8px;">Dedicated Idle RTX 3070 Training Benchmarks</div>
+              <table id="table-bench" class="booktabs"></table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="chart-tooltip" class="chart-tooltip" hidden></div>
 
   <script type="module" src="/static/app.js"></script>
 </body>
