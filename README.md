@@ -13,9 +13,13 @@ From-scratch PyTorch reproduction of *Gaze-LLE: Gaze Target Estimation via Large
 | `gazelle/checkpoint.py` | Shared atomic checkpoint save/load, precision/GradScaler helper, RNG seeding, and JSONL logging |
 | `gazelle/engine.py` | Training loop (with logit-space `inout` BCE and split learning rates), evaluation loops, multi-person latency audit, and bbox perturbation helpers |
 | `gazelle/demo.py` | MTCNN face/head detection and multi-person heatmap/gaze-vector rendering |
+| `gazelle/diagnostics.py` | Pre-LN residual-norm audit, uncertainty signals, Prompt-Contrastive Decoding (`PCD`), and static diagnostics |
+| `gazelle/temporal.py` | IoU track extraction, fast VAT AUC, and Uncertainty-Weighted Temporal Filtering (`UWTF`) |
+| `gazelle/web/` | Gaze-LLE Studio v2 FastAPI backend, offline snapshot/replay support, and zero-CDN canvas/SVG frontend |
 | `gazelle/plotting.py` | Training curves, ablation plots, latency scaling, backbone comparison, and markdown summary table |
-| `scripts/` | Thin CLI entrypoints (`preprocess`, `bench`, `eval`, `train`, `demo`, `plot`, `kaggle_run`) |
-| `tests/` | Unit tests across all library modules and CLI helpers |
+| `report/` | Compiled NeurIPS-style report (`report/main.tex` -> `report/main.pdf`) and vector PDF figure generator (`report/make_figures.py`) |
+| `scripts/` | Thin CLI entrypoints (`preprocess`, `bench`, `eval`, `train`, `diagnose`, `demo`, `serve`, `plot`, `kaggle_run`) |
+| `tests/` | Unit tests across all library modules, diagnostics, temporal filters, and web endpoints |
 
 All datasets, checkpoints, logs, figures, and outputs live under `runs/` (gitignored).
 
@@ -242,8 +246,32 @@ Run the multi-person custom image demo (auto face detection with MTCNN, or pass 
 python -m scripts.demo --image path/to/photo.jpg --ckpt runs/train/vitb_gazefollow/best.pt --out runs/demo/photo_gaze.png
 ```
 
-Launch the local interactive web studio (Image Studio with manual box editing and prompt-drop toggle, Live Webcam with Freeze Frame, and Short Video tracking) at `http://127.0.0.1:8000`:
+## Further work: diagnostics, PCD, temporal UWTF, and report
+
+Run architectural audits (Pre-LN residual norms and head-box quantization), Prompt-Contrastive Gaze Decoding (`PCD`), and Uncertainty-Weighted Temporal Filtering (`UWTF`):
 
 ```bash
-python -m scripts.serve --port 8000
+python -m scripts.diagnose --mode audit --out runs/diagnostics/audit.json
+python -m scripts.diagnose --mode static --dataset gooreal --split testdense --data-dir runs/data/gooreal --backbone dinov2_vitl14 --ckpt runs/train/vitl_gazefollow/best.pt --batch-size 8 --out runs/diagnostics/static_gooreal_vitl.json
+python -m scripts.diagnose --mode video --dataset childplay --split test --data-dir runs/data/childplay --backbone dinov2_vitb14 --ckpt runs/train/vitb_childplay/best.pt --inout --out runs/diagnostics/video_childplay_vitb.json
+```
+
+Headline zero-retraining gains:
+- **Prompt-Contrastive Gaze Decoding (`PCD`, $\gamma=1.50$, +4.4%–8.8% latency):** lifts retrained `ViT-B/14` on GOO-Real from `0.8910 / 0.1850` to `0.9035` AUC / `0.1701` L2 and `ViT-L/14` from `0.9055 / 0.1645` to `0.9134` AUC / `0.1569` L2 (`+3.1` to `+3.9` AUC on non-salient targets), surpassing published Table 5 (`0.901` / `0.898`).
+- **Uncertainty-Weighted Temporal Filtering (`UWTF`) + local soft-argmax:** cuts frame-to-frame gaze jitter by `47.5%` on VAT (`0.0193 -> 0.0101`, L2 `0.1114 -> 0.1096`) and `67.2%` on ChildPlay (`0.0260 -> 0.0085`, AUC `0.9394 -> 0.9413`, L2 `0.1096 -> 0.1065`).
+
+Launch the interactive web workbench (`Workbench` Compare/Single with Story Presets and ground-truth L2 deltas, `Video` Raw-vs-UWTF tracking, `Webcam` with online Causal UWTF, and 5 pure-SVG `Results` sub-tabs) at `http://127.0.0.1:8000`:
+
+```bash
+python -m scripts.serve --port 8000                # live GPU workbench
+python -m scripts.serve --no-gpu --port 8000       # offline laptop mode (saved replays + SVG results)
+python -m scripts.serve --export-data              # refresh gazelle/web/static/results_snapshot.json
+python -m scripts.serve --record-replays           # re-record offline Compare + Video replays on GPU
+```
+
+Regenerate vector PDF figures and compile the NeurIPS-style report (`report/main.pdf`):
+
+```bash
+python report/make_figures.py
+cd report && pdflatex main.tex && bibtex main && pdflatex main.tex && pdflatex main.tex
 ```

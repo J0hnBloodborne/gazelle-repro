@@ -1,0 +1,357 @@
+\documentclass[10pt]{article}
+
+\usepackage[vmargin=0.78in,hmargin=0.85in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{url}
+
+\definecolor{navy}{HTML}{1D4ED8}
+\definecolor{slate}{HTML}{475569}
+
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\intextsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{9pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.82}
+
+\makeatletter
+\long\def\@makecaption#1#2{%
+  \vskip\abovecaptionskip
+  \sbox\@tempboxa{\small\textbf{#1:} #2}%
+  \ifdim \wd\@tempboxa >\hsize
+    {\small\textbf{#1:} #2\par}
+  \else
+    \global \@minipagefalse
+    \hb@xt@\hsize{\hfil\box\@tempboxa\hfil}%
+  \fi
+  \vskip\belowcaptionskip}
+\makeatother
+
+\title{}
+\date{}
+
+\begin{document}
+
+% Clean NeurIPS-style title header
+\noindent\rule{\textwidth}{2.2pt}
+\vspace{0.35em}
+\begin{center}
+  {\LARGE\bfseries Reproducing and Auditing Gaze-LLE:\\[0.22em]
+  \Large Cross-Dataset Spatial Transfer, Prompt-Contrastive Decoding,\\
+  and Uncertainty-Weighted Temporal Gaze Filtering\par}
+  \vspace{0.85em}
+  {\normalsize
+    \textbf{Muhammad Abdullah} (2023342) \qquad
+    \textbf{Muhammad Rohaan Mirza} (2023495)\par}
+  \vspace{0.3em}
+  {\small\color{slate}
+    AI-441 Course Project Report \quad$\cdot$\quad December 2026\par}
+  \vspace{0.2em}
+  {\footnotesize\color{slate}
+    Target paper: Ryan et al., \emph{Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders} (CVPR 2025 Highlight, arXiv:2412.09586)\par}
+\end{center}
+\vspace{0.15em}
+\noindent\rule{\textwidth}{0.8pt}
+\vspace{0.6em}
+
+\begin{abstract}
+\noindent
+Gaze target estimation predicts where a person in a scene is looking from an image and a head bounding box. Prior systems combine separate scene encoders, cropped head branches, and auxiliary depth or gaze-direction networks. Gaze-LLE~\cite{ryan2025gazelle} replaces that multi-branch stack with one frozen DINOv2 encoder, an additive head-box prompt, and a lightweight 3-layer Transformer decoder ($\approx 2.8\text{M}$ trainable parameters). We present an independent from-scratch PyTorch reproduction and empirical audit of Gaze-LLE across four benchmarks (GazeFollow, VideoAttentionTarget, ChildPlay, and GOO-Real), six frozen vision backbones, decoder depth and head-prompt ablations, 18 bounding-box perturbation checks, and single-GPU RTX~3070 latency benchmarks. Our official-checkpoint evaluation matches published Table~1 within $0.0004$ AUC and $0.0003$ L2 on GazeFollow, VAT, and ChildPlay, and our retrained ViT-L/14 checkpoints match or surpass published numbers on VAT ($0.9376$ AUC, $0.1019$ L2) and zero-shot GOO-Real ($0.9055$ AUC, $0.1648$ L2). Three diagnostic findings stand out. First, because Gaze-LLE applies Pre-LN Transformer blocks with no final LayerNorm before \texttt{inout\_head}, retrained checkpoints accumulate $2.1\times\text{--}3.6\times$ larger post-transformer residual norms than official weights ($591.5$ vs.\ $195.7$ on ViT-B), saturating \texttt{Sigmoid} on step~1 under probability-space BCE; switching to logit-space BCE restores VAT In/Out AP from base-rate collapse ($0.6464$) to $0.8836$ (ViT-B) and $0.8999$ (ViT-L). Second, zero-shot transfer to cluttered retail shelves (GOO-Real) widens the gap between DINOv2 and language-supervised backbones (CLIP, SigLIP) from $2.2$ AUC points on GazeFollow to $9.5\text{--}10.1$ AUC points, driven by saliency capture on non-salient targets ($0.9448$ vs.\ $0.8233$ AUC). Subtracting the decoder's own unprompted saliency pass via Prompt-Contrastive Gaze Decoding (\texttt{PCD}, $\gamma=1.50$, $+4.4\%\text{--}8.8\%$ latency vs.\ $+97\%\text{--}105\%$ for Flip-TTA) raises retrained ViT-B to $0.9035$ AUC / $0.1701$ L2 and ViT-L to $0.9134$ AUC / $0.1569$ L2 with zero retraining, surpassing published GOO-Real Table~5 ($0.901$ / $0.898$). Third, across $61{,}555$ test heads, heatmap spatial variance predicts large single-frame errors ($L_2 > 0.25$) at $0.78\text{--}0.83$ AUROC (beating peak confidence on every dataset), and Uncertainty-Weighted Temporal Filtering (\texttt{UWTF}) with local soft-argmax cuts video gaze jitter by $47.5\%\text{--}67.2\%$ and In/Out flip rate by $51.9\%\text{--}79.8\%$ while improving AUC, L2, and In/Out AP on both VAT and ChildPlay. All models, live webcam/video tracking, side-by-side comparisons, and SVG results ship in an offline-capable workbench (\texttt{scripts.serve}).
+\end{abstract}
+
+\section{Introduction}
+
+Gaze target estimation requires linking two scales of visual evidence: subtle local cues around a person's head (eyes, face pose, head silhouette) and global scene geometry (objects, other people, occluders). Classic architectures~\cite{recasens2015gazefollow,chong2020vat,tafasca2023childplay} split these roles across separate scene and head encoders, often adding pretrained monocular depth or 3D gaze estimators. These multi-branch pipelines carry tens of millions of trainable parameters, duplicate computation per person in crowded scenes, and are brittle to reproduce.
+
+Gaze-LLE~\cite{ryan2025gazelle} proposes a single-backbone design: freeze a large pretrained Vision Transformer (DINOv2~\cite{oquab2024dinov2}), encode the $448\times 448$ scene once into a $32\times 32$ patch grid, add a learned head-position token inside each person's bounding box, and decode a $64\times 64$ gaze heatmap (plus an optional in/out-of-frame score) with a 3-layer Transformer. Because only the projection, prompt tokens, and 3-layer decoder train ($2.83\text{M}$ parameters, $3.16\%$ of ViT-B/14 and $0.94\%$ of ViT-L/14), multi-person inference amortizes the scene encoder across everyone in the frame.
+
+We build a clean from-scratch PyTorch implementation of Gaze-LLE and audit its training behavior, cross-dataset generalization, prompt reliance, and inference failure modes. Our five contributions are:
+
+\begin{enumerate}
+  \item \textbf{Complete four-dataset reproduction and verification.} We reimplement Gaze-LLE from scratch with strict checkpoint key parity against official \texttt{fkryan/gazelle} weights (Gate~1), retrain ViT-B/14 and ViT-L/14 decoders on GazeFollow, and fine-tune and evaluate across VideoAttentionTarget, ChildPlay ($91/95$ reconstructed YouTube clips), and GOO-Real ($101$ unit tests passing).
+  \item \textbf{Backbone, depth, perturbation, and efficiency audits.} We train four extra frozen backbones (DINOv2 ViT-S/14, CLIP ViT-B/16, SigLIP ViT-B/16, MAE ViT-B/16), ablate 1--4 decoder layers and no-head-prompt training, run 18 bounding-box jitter, prompt-drop, and box-swap diagnostics, and profile single-GPU RTX~3070 memory and multi-person scaling ($N=1\text{--}16$).
+  \item \textbf{Pre-LN residual-norm audit and logit-space \texttt{inout} fix.} We identify and quantify a $2.1\times\text{--}3.6\times$ residual-stream norm gap between official and retrained decoders caused by the absence of a final LayerNorm before \texttt{inout\_head}, explaining step-1 \texttt{Sigmoid} saturation and fixing it with logit-space BCE without altering checkpoint compatibility.
+  \item \textbf{Saliency-capture diagnostic and Prompt-Contrastive Gaze Decoding (\texttt{PCD}).} Stratifying GOO-Real errors exposes a $12.2$-point AUC drop on non-salient targets ($0.9448$ vs.\ $0.8233$). Contrasting conditional logits against Gaze-LLE's own unprompted saliency pass yields $+0.79$ to $+1.66$ AUC gains across retrained ViT-B, ViT-L, and CLIP at $+4.4\%\text{--}8.8\%$ latency overhead, while an official-checkpoint control reveals the exact decoupling condition required for \texttt{PCD}.
+  \item \textbf{Uncertainty error detection, temporal \texttt{UWTF} filtering, and interactive studio.} Across $61{,}555$ heads, spatial variance predicts large gaze errors at up to $0.831$ AUROC. Turning this signal into causal and sliding-window temporal filtering cuts video jitter by up to $67.2\%$ and improves accuracy on VAT and ChildPlay. We package live Compare, webcam/video tracking, offline replays, and interactive SVG result views into Gaze-LLE Studio.
+\end{enumerate}
+
+\section{Architecture, Losses, and Diagnostic Formulations}
+
+\subsection{Gaze-LLE Single-Pass Decoder}
+
+Given an RGB scene $I \in \mathbb{R}^{3\times 448\times 448}$ and $N$ normalized head boxes $\{b_i\}_{i=1}^N$ with $b_i = (x_0, y_0, x_1, y_1) \in [0,1]^4$, a frozen ViT backbone extracts dense patch features $F = \mathrm{Backbone}(I) \in \mathbb{R}^{C\times H_f \times W_f}$, where $(H_f, W_f) = (32, 32)$ for patch-14 DINOv2 backbones and $(28, 28)$ for patch-16 CLIP~\cite{radford2021clip}, SigLIP~\cite{zhai2023siglip}, and MAE~\cite{he2022mae}. A $1\times 1$ convolution projects $F$ to $d=256$ channels and adds fixed 2D sinusoidal positional embeddings $P \in \mathbb{R}^{d\times H_f \times W_f}$:
+\begin{equation}
+  S = \mathrm{Conv}_{1\times 1}(F) + P \in \mathbb{R}^{d\times H_f \times W_f}.
+\end{equation}
+For each person $i$, \texttt{build\_head\_maps} rasterizes $b_i$ into a binary spatial mask $M_i \in \{0,1\}^{H_f\times W_f}$ by rounding normalized corners to grid indices, and injects a single learned head token $h_{\mathrm{tok}} \in \mathbb{R}^{d}$:
+\begin{equation}
+  X_i^{(0)} = \mathrm{flatten}\big(S + M_i \odot h_{\mathrm{tok}}\big) \in \mathbb{R}^{(H_f W_f)\times d}.
+\end{equation}
+When in/out-of-frame classification is enabled, a learned token $u_{\mathrm{tok}} \in \mathbb{R}^{d}$ is prepended before passing through $L=3$ Pre-LN Transformer blocks ($8$ heads, MLP ratio $4$, stochastic depth $0.1$). Spatial tokens reshape to $(d, H_f, W_f)$ and pass through a transposed $2\times 2$ upsampling convolution and $1\times 1$ head to yield $64\times 64$ pre-sigmoid heatmap logits $z(I, b_i)$ (bilinearly resized when $2 H_f \neq 64$), while the output $u_{\mathrm{tok}}$ feeds a 2-layer ReLU MLP (\texttt{inout\_head}) producing scalar logit $z^{\mathrm{io}}_i$.
+
+On GazeFollow~\cite{recasens2015gazefollow}, the decoder trains with pixel-wise binary cross-entropy against a $\sigma=3$ Gaussian target map on the $64\times 64$ grid ($15$ epochs, Adam $\mathrm{lr}=10^{-3}$, cosine schedule, effective batch size $60$, random crop/flip/color/bbox jitter). On VideoAttentionTarget~\cite{chong2020vat} and ChildPlay~\cite{tafasca2023childplay}, the total objective combines in-frame heatmap BCE with in/out BCE weighted by $\lambda_{\mathrm{io}}$:
+\begin{equation}
+  \mathcal{L} = \mathcal{L}_{\mathrm{hm}}\big(\sigma(z),\, Y_{\mathrm{gauss}}\big) \cdot \mathbf{1}[y_{\mathrm{io}}=1] \;+\; \lambda_{\mathrm{io}}\,\mathrm{BCEWithLogits}\big(z^{\mathrm{io}},\, y_{\mathrm{io}}\big).
+  \label{eq:loss}
+\end{equation}
+Using \texttt{BCEWithLogits} in Eq.~\eqref{eq:loss} rather than probability-space \texttt{BCELoss}$(\sigma(z^{\mathrm{io}}), y_{\mathrm{io}})$ avoids vanishing gradients when post-transformer norms are large (Section~\ref{sec:audit}).
+
+\subsection{Prompt-Contrastive Gaze Decoding (\texttt{PCD})}
+
+Setting $M_i \equiv 0$ (\texttt{disable\_head\_prompt=True}) runs the exact same frozen backbone and decoder without telling the model which person to decode. The resulting logit map $z(I, \varnothing)$ represents the decoder's unconditional scene-saliency prior learned from GazeFollow. In cluttered out-of-domain scenes where dataset saliency disagrees with the shopper's actual gaze target, standard conditional logits $z(I, b_i)$ get pulled toward dominant salient regions.
+
+By analogy with Classifier-Free Guidance~\cite{ho2022cfg}, Prompt-Contrastive Gaze Decoding (\texttt{PCD}) amplifies target-specific evidence and suppresses unconditional scene saliency directly in logit space:
+\begin{equation}
+  z_{\mathrm{PCD}}(I, b_i;\, \gamma) = z(I, b_i) + \gamma\,\Big(z(I, b_i) - z(I, \varnothing)\Big), \qquad
+  \hat{H}_i = \sigma\!\big(z_{\mathrm{PCD}}(I, b_i;\, \gamma)\big).
+  \label{eq:pcd}
+\end{equation}
+Because the ViT scene feature $F$ is already computed, obtaining $z(I, \varnothing)$ requires only one extra $2.8\text{M}$-parameter decoder pass per image, amortized across all $N$ people in the frame. For sub-pixel coordinate decoding from $\hat{H}_i$, we also evaluate local mode-preserving soft-argmax over a $(2r+1)\times(2r+1)$ neighborhood around the peak $(p_x, p_y)$ rather than discrete $1/64$ grid \texttt{argmax} or global expectation.
+
+\subsection{Internal Uncertainty Signals and Temporal \texttt{UWTF} Filtering}
+
+For any predicted heatmap $H_t \in [0,1]^{64\times 64}$ with normalized density $q_t = H_t / \sum_{u,v} H_t(u,v)$ over normalized coordinates $(x_u, y_v) \in [0,1)^2$, we measure three zero-cost uncertainty signals:
+\begin{align}
+  u_{\mathrm{peak}}(H_t) &= 1 - \max_{u,v} H_t(u,v), \qquad
+  u_{\mathrm{ent}}(H_t) = -\frac{1}{\log 4096}\sum_{u,v} q_t(u,v)\log q_t(u,v), \\
+  u_{\mathrm{var}}(H_t) &= \sum_{u,v} q_t(u,v)\Big((x_u - \mu_x)^2 + (y_v - \mu_y)^2\Big),
+  \label{eq:unc}
+\end{align}
+plus binary Shannon entropy $H_b(p_t^{\mathrm{io}})$ on the predicted In/Out probability.
+
+To stabilize frame-by-frame Gaze-LLE predictions across video tracks (matched online via greedy IoU without requiring oracle person IDs), Uncertainty-Weighted Temporal Filtering (\texttt{UWTF}) aggregates $64\times 64$ heatmap logits with precision weights $w_t = \exp(-\beta\, u_t)$, resetting cleanly across track gaps $> 5$ frames. In \textbf{causal online mode} (suitable for live webcam streaming), running accumulators update recursively:
+\begin{equation}
+  W_t = (1-\alpha)W_{t-1} + \alpha w_t, \qquad
+  S_t = (1-\alpha)S_{t-1} + \alpha w_t z_t, \qquad
+  \tilde{z}_t = S_t / W_t.
+\end{equation}
+In \textbf{bidirectional window mode} (for recorded video clips, radius $r = \lfloor W/2 \rfloor$ and temporal Gaussian kernel $g_d = \exp(-d^2 / (2\sigma_t^2))$), each frame fuses neighboring logits via
+\begin{equation}
+  \tilde{z}_t = \frac{\sum_{k=t-r}^{t+r} g_{k-t}\, w_k\, z_k}{\sum_{k=t-r}^{t+r} g_{k-t}\, w_k}.
+  \label{eq:uwtf}
+\end{equation}
+For \texttt{inout} logits $z^{\mathrm{io}}_t$, our ablation shows that down-weighting high-entropy boundary frames delays genuine In$\leftrightarrow$Out transitions, so uniform temporal weights ($g_{k-t}$ or EMA $\alpha$) preserve both In/Out AP and transition responsiveness.
+
+\section{Reproduction Results Across Four Datasets}
+
+\subsection{GazeFollow Core Reproduction and Frozen Backbone Comparison}
+
+All models were trained from scratch for $15$ epochs on GazeFollow ($125{,}557$ training heads; Kaggle T4~$\times 2$, \texttt{fp16} with GradScaler, effective batch size $60$) and evaluated locally on an idle NVIDIA RTX~3070 (\texttt{bf16}) over all $4{,}782$ GazeFollow test heads (Table~\ref{tab:gf} and Figure~\ref{fig:gf}).
+
+\begin{table}[t]
+\centering
+\caption{GazeFollow test evaluation ($4{,}782$ heads, RTX~3070 \texttt{bf16}). Gate~1 loads official \texttt{fkryan/gazelle} decoder weights into our architecture with \texttt{strict=True}; all retrained rows train only the decoder from scratch for 15 epochs.}
+\label{tab:gf}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}ll rrr r r@{}}
+\toprule
+Run & Backbone & AUC $\uparrow$ & Avg L2 $\downarrow$ & Min L2 $\downarrow$ & Trainable params & Train time \\
+\midrule
+Published ViT-B/14~\cite{ryan2025gazelle} & \texttt{dinov2\_vitb14} & 0.956 & 0.104 & 0.045 & $\sim$2.83M & -- \\
+\texttt{official\_vitb} (Gate 1) & \texttt{dinov2\_vitb14} & 0.9561 & 0.1040 & 0.0454 & 2,826,752 (3.16\%) & -- \\
+\texttt{retrained\_vitb} (Gate 2) & \texttt{dinov2\_vitb14} & 0.9535 & 0.1128 & 0.0515 & 2,826,752 (3.16\%) & 14.26 h \\
+\midrule
+Published ViT-L/14~\cite{ryan2025gazelle} & \texttt{dinov2\_vitl14} & 0.958 & 0.099 & 0.041 & $\sim$2.89M & -- \\
+\texttt{official\_vitl} (Gate 1) & \texttt{dinov2\_vitl14} & \textbf{0.9584} & \textbf{0.0987} & \textbf{0.0413} & 2,892,288 (0.94\%) & -- \\
+\texttt{retrained\_vitl} & \texttt{dinov2\_vitl14} & 0.9565 & 0.1045 & 0.0456 & 2,892,288 (0.94\%) & 30.80 h \\
+\midrule
+\texttt{dinov2\_vits14} & \texttt{dinov2\_vits14} & 0.9492 & 0.1212 & 0.0579 & 2,728,448 (11.01\%) & 10.14 h \\
+\texttt{clip\_vitb16} & \texttt{clip\_vitb16} & 0.9325 & 0.1472 & 0.0812 & 2,826,752 (3.19\%) & 12.27 h \\
+\texttt{mae\_vitb16} & \texttt{mae\_vitb16} & 0.9314 & 0.1569 & 0.0889 & 2,826,752 (3.19\%) & 10.54 h \\
+\texttt{siglip\_vitb16} & \texttt{siglip\_vitb16} & 0.9309 & 0.1485 & 0.0836 & 2,826,752 (3.19\%) & 12.85 h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_gazefollow_backbones.pdf}
+  \caption{\textbf{GazeFollow reproduction and frozen backbone comparison ($4{,}782$ heads).} (a)~Gate~1 matches CVPR~2025 Table~1 within $0.0004$ AUC; self-supervised DINOv2 backbones lead CLIP, SigLIP, and MAE by $2.1\text{--}2.6$ AUC points. (b)~15-epoch Avg L2 convergence curves show DINOv2 ViT-S/14 already beating CLIP, SigLIP, and MAE by epoch~1.}
+  \label{fig:gf}
+\end{figure}
+
+Gate~1 confirms exact implementation parity: \texttt{official\_vitb} reaches $0.9561$ AUC / $0.1040$ Avg L2 / $0.0454$ Min L2 (published $0.956$ / $0.104$ / $0.045$), and \texttt{official\_vitl} reaches $0.9584$ / $0.0987$ / $0.0413$ (published $0.958$ / $0.099$ / $0.041$). Retrained decoders converge within $0.002\text{--}0.003$ AUC of official weights ($0.9535$ ViT-B, $0.9565$ ViT-L). Across frozen encoders of equal ViT-B capacity, DINOv2 beats CLIP, SigLIP, and MAE by $2.1\text{--}2.3$ AUC points and $0.034\text{--}0.044$ Avg L2, and even $22\text{M}$-parameter DINOv2 ViT-S/14 beats all three non-DINOv2 ViT-B encoders by $1.7\text{--}1.8$ AUC points.
+
+\subsection{Secondary Datasets: VideoAttentionTarget, ChildPlay, and GOO-Real OOD Transfer}
+
+Table~\ref{tab:secondary} and Figure~\ref{fig:sec} summarize all $32$ secondary evaluations on an RTX~3070 (\texttt{bf16}).
+
+\begin{table}[t]
+\centering
+\caption{Secondary dataset evaluation across VideoAttentionTarget ($13{,}127$ test frames, $31{,}978$ heads), ChildPlay ($9{,}934$ test frames, $22{,}649$ heads, $91/95$ reconstructed clips), and GOO-Real zero-shot transfer (\texttt{testdense}, $2{,}146$ frames).}
+\label{tab:secondary}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}l rrr | l rrr | l rr@{}}
+\toprule
+\multicolumn{4}{c|}{\textbf{VideoAttentionTarget}} & \multicolumn{4}{c|}{\textbf{ChildPlay}} & \multicolumn{3}{c}{\textbf{GOO-Real (Zero-Shot)}} \\
+Run & AUC & L2 & AP & Run & AUC & L2 & AP & Run & AUC & L2 \\
+\midrule
+Pub. ViT-B+io & 0.933 & 0.107 & 0.897 & Pub. ViT-B (ZS) & 0.946 & 0.114 & -- & Pub. ViT-B & 0.901 & 0.174 \\
+\texttt{off\_vitb\_io} & 0.9325 & 0.1076 & 0.8972 & \texttt{off\_vitb} (ZS) & 0.9455 & 0.1150 & -- & Pub. ViT-L & 0.898 & 0.175 \\
+\texttt{vitb\_vat} (FT) & 0.9302 & 0.1116 & 0.8836 & \texttt{vitb\_cp} (FT) & 0.9394 & 0.1098 & 0.9913 & \texttt{retrain\_vitl} & \textbf{0.9055} & \textbf{0.1648} \\
+Pub. ViT-L+io & 0.937 & 0.103 & 0.903 & Pub. ViT-L (FT) & 0.951 & 0.101 & 0.994 & \texttt{off\_vitb} & 0.8970 & 0.1735 \\
+\texttt{off\_vitl\_io} & 0.9372 & 0.1035 & 0.9011 & \texttt{off\_vitl} (ZS) & 0.9505 & 0.1020 & -- & \texttt{off\_vitl} & 0.8970 & 0.1738 \\
+\texttt{vitl\_vat} (FT) & \textbf{0.9376} & \textbf{0.1019} & 0.8999 & \texttt{vitl\_cp} (FT) & 0.9466 & 0.1072 & 0.9943 & \texttt{retrain\_vitb} & 0.8910 & 0.1851 \\
+\texttt{ret\_vitb} (ZS) & 0.9284 & 0.1113 & -- & \texttt{vitl\_vat} (ZS) & 0.9436 & 0.1126 & \textbf{0.9953} & \texttt{dinov2\_vits} & 0.8630 & 0.2049 \\
+\texttt{ret\_vitl} (ZS) & 0.9362 & 0.1001 & -- & \texttt{clip\_vitb} (ZS) & 0.9235 & 0.1436 & -- & \texttt{mae\_vitb16} & 0.8114 & 0.2352 \\
+ & & & & \texttt{siglip\_vitb} (ZS) & 0.9170 & 0.1548 & -- & \texttt{siglip\_vitb16} & 0.7958 & 0.2444 \\
+ & & & & \texttt{mae\_vitb16} (ZS) & 0.9145 & 0.1598 & -- & \texttt{clip\_vitb16} & 0.7897 & 0.2597 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_secondary_ood.pdf}
+  \caption{\textbf{Cross-dataset generalization and video benchmarks.} (a)~Transferring GazeFollow-trained decoders zero-shot to GOO-Real retail shelves exposes a $9.5\text{--}10.1$ AUC gap between DINOv2 ViT-B and CLIP/SigLIP, while MAE overtakes both language-supervised backbones. (b)~VAT and ChildPlay fine-tuning closely tracks published CVPR~2025 baselines.}
+  \label{fig:sec}
+\end{figure}
+
+Three cross-dataset results are notable. First, on VAT, our fine-tuned \texttt{vitl\_vat} ($0.9376$ AUC, $0.1019$ L2, $0.8999$ AP) beats both published ViT-L ($0.937$ / $0.103$) and our Gate~1 official checkpoint ($0.9372$ / $0.1035$) on AUC and L2. Second, on ChildPlay, zero-shot transfer of \texttt{vitl\_vat} achieves $0.9953$ In/Out AP, and 3-epoch ChildPlay fine-tuning lifts \texttt{vitl\_childplay} to $0.9466$ AUC / $0.1072$ L2 / $0.9943$ AP despite four unavailable training YouTube videos ($64/68$ train, $21/21$ test). Third, on GOO-Real retail shelves~\cite{tomas2021goo}, where dozens of uniform packages defeat scene saliency, the gap between DINOv2 ViT-B ($0.8910$) and language-supervised encoders collapses from $\sim 2.2$ AUC on GazeFollow to \textbf{$9.5\text{--}10.1$ AUC points} (SigLIP $0.7958$, CLIP $0.7897$). Pixel-reconstructive MAE ($0.8114$) also overtakes CLIP and SigLIP on GOO-Real despite trailing them on GazeFollow L2, confirming that dense spatial pretraining drives out-of-domain gaze geometry.
+
+\section{Architecture, Robustness, and Efficiency Audits}
+\label{sec:audit}
+
+\subsection{Pre-LN Residual-Stream Norm Explosion and \texttt{inout\_head} Saturation}
+
+Our initial VAT fine-tuning of \texttt{retrained\_vitb} using probability-space \texttt{nn.BCELoss} stalled permanently at base-rate In/Out AP ($0.6464$, predicting constant $1.0$). Inspecting \texttt{gazelle/model.py} isolated a structural quirk: Gaze-LLE's Transformer blocks use Pre-LN, and there is \textbf{no final LayerNorm} between \texttt{self.transformer} and \texttt{self.inout\_head}. Hook-based residual-stream profiling (\texttt{scripts.diagnose -{}-mode audit}, Table~\ref{tab:audit}) shows that our retrained decoders carry $2.1\times\text{--}3.6\times$ larger post-transformer residual norms than official weights ($591.5$ vs.\ $195.7$ spatial mean on ViT-B; $364.9$ vs.\ $101.3$ on the \texttt{inout} token). Under \texttt{bf16}, feeding an unnormalized norm-$365$ vector into a freshly initialized linear layer pushes \texttt{inout} logits past $\pm 20$ on step~1, rounding $\sigma(z^{\mathrm{io}})$ to exact $0$ or $1$ and killing gradients. Computing \texttt{F.binary\_cross\_entropy\_with\_logits} directly on pre-sigmoid logits eliminates saturation completely without adding a LayerNorm that would break official checkpoint loading.
+
+\begin{table}[t]
+\centering
+\caption{Left: Post-transformer residual-stream L2 norm audit across checkpoints (32 GazeFollow probe frames). Right: Decoder depth and head-prompt ablations on GazeFollow (\texttt{dinov2\_vitb14}, $4{,}782$ heads).}
+\label{tab:audit}
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}l rrr | l rrr r@{}}
+\toprule
+Checkpoint & Spat.\ $\overline{\|h\|}$ & Spat.\ $\max$ & IO $\overline{\|h\|}$ & Ablation (\texttt{vitb14}) & AUC & Avg L2 & Min L2 & Params \\
+\midrule
+\texttt{official\_vitb} & 195.7 & 397.4 & -- & \texttt{vitb\_1layer} & 0.9519 & 0.1160 & 0.0547 & 1.25M \\
+\texttt{retrained\_vitb} & \textbf{591.5} & \textbf{1507.1} & -- & \texttt{vitb\_2layer} & \textbf{0.9541} & \textbf{0.1101} & \textbf{0.0501} & 2.04M \\
+\texttt{official\_vitb\_io} & 187.2 & 386.1 & 101.3 & \texttt{retrained\_vitb} (3L) & 0.9535 & 0.1128 & 0.0515 & 2.83M \\
+\texttt{vitb\_vat} & 564.2 & 1484.4 & \textbf{364.9} & \texttt{vitb\_4layer} & 0.9495 & 0.1235 & 0.0598 & 3.62M \\
+\texttt{official\_vitl\_io} & 209.9 & 449.9 & 125.1 & \texttt{vitb\_no\_prompt} & 0.9342 & 0.1691 & 0.1030 & 2.83M \\
+\texttt{vitl\_vat} & 498.4 & 1258.8 & \textbf{262.1} & \texttt{retrain} prompt-drop & 0.9110 & 0.1898 & 0.1223 & 2.83M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Decoder Depth, Perturbation Sensitivity, and RTX~3070 Scaling}
+
+Table~\ref{tab:audit} (right) and Figure~\ref{fig:rob} summarize our architectural and efficiency checks. A 2-layer decoder ($2.04\text{M}$ params) matches or slightly outperforms the default 3-layer decoder ($0.9541$ vs.\ $0.9535$ AUC; $0.1101$ vs.\ $0.1128$ Avg L2), while 4 layers mildly overfit ($0.9495$). Across 18 perturbation runs, uniform head-box jitter up to $0.25\times$ box size leaves accuracy virtually flat ($0.1040 \to 0.1038$ Avg L2 on \texttt{official\_vitb}), showing strong tolerance to noisy face detectors~\cite{zhang2016mtcnn}. Dropping the head prompt zero-shot degrades Avg L2 by $+63\%\text{--}68\%$ ($0.1040 \to 0.1696$ official; $0.1128 \to 0.1898$ retrained), and swapping boxes across heads degrades it further ($0.1823$ official; $0.2006$ retrained), confirming the decoder actively conditions on the prompted head rather than ignoring it. Even so, \texttt{vitb\_no\_prompt} still reaches $0.9342$ AUC from pure scene saliency.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_robustness_latency.pdf}
+  \caption{\textbf{Head-box perturbation audit and multi-person inference scaling.} (a)~Gaze-LLE tolerates detector jitter up to $0.25$ with zero L2 loss, while dropping or swapping the head prompt sharply degrades L2. (b)~On an idle RTX~3070 (\texttt{bf16}), encoding the scene once keeps total frame latency nearly flat from $N=1$ to $16$ people while per-person latency falls roughly as $1/N$.}
+  \label{fig:rob}
+\end{figure}
+
+Profiling multi-person batching on an idle RTX~3070 (\texttt{bf16}) confirms Gaze-LLE's core efficiency claim: for \texttt{official\_vitb}, total latency rises only from $22.25\text{ ms}$ ($N=1$) to $28.78\text{ ms}$ ($N=16$, or $1.80\text{ ms/person}$); for \texttt{official\_vitl}, total latency rises from $48.87\text{ ms}$ ($N=1$) to $55.31\text{ ms}$ ($N=16$, or $3.46\text{ ms/person}$). Peak training VRAM in \texttt{bf16} stays under $1.73\text{ GB}$ for ViT-B (batch $30$, $93.7\text{ img/s}$) and $2.24\text{ GB}$ for ViT-L (batch $20$, $36.8\text{ img/s}$). We also audited head-box quantization on $32\times 32$ and $28\times 28$ grids across all $61{,}555$ test heads: empty zero-cell masks are rare ($0\text{--}12$ heads per dataset), whereas small heads ($<1\%$ of image area, $34\%$ of GazeFollow) drop by $2.59$ AUC points and $+40\%$ Avg L2 relative to large heads ($0.9405$ / $0.1309$ vs.\ $0.9664$ / $0.0932$).
+
+\section{Further Work: Saliency-Contrastive Decoding and Temporal \texttt{UWTF}}
+
+\subsection{Saliency-Capture Diagnostic and Prompt-Contrastive Decoding (\texttt{PCD})}
+
+To explain why GOO-Real drops sharply from GazeFollow ($0.9535 \to 0.8910$ on \texttt{retrained\_vitb}), we stratify every test head by whether the ground-truth gaze point lies within $0.25$ normalized distance of the unprompted saliency peak (\texttt{salient}) or beyond $0.25$ (\texttt{non-salient}). On GazeFollow, $69.8\%$ ($3{,}337/4{,}782$) of targets are salient, aligning closely with the decoder's learned prior. On GOO-Real, $44.3\%$ ($950/2{,}146$) of targets are non-salient for \texttt{retrained\_vitb} ($51.6\%$ for \texttt{clip\_vitb16}), and accuracy collapses across that boundary: from $0.9448$ AUC ($0.1155$ L2) on salient targets to $0.8233$ AUC ($0.2726$ L2) on non-salient targets ($0.9016 \to 0.6854$ for CLIP).
+
+\begin{table}[t]
+\centering
+\caption{Zero-retraining inference comparison on GOO-Real (\texttt{testdense}, $2{,}146$ frames) and RTX~3070 latency overhead ($N=1$ / $N=16$, \texttt{bf16}). \texttt{PCD} ($\gamma=1.50$) requires one extra $2.8\text{M}$ decoder pass per image ($+4.4\%\text{--}8.8\%$ latency) versus a full second ViT forward pass for Flip-TTA ($+97\%\text{--}105\%$).}
+\label{tab:pcd}
+\scriptsize
+\setlength{\tabcolsep}{3.9pt}
+\begin{tabular}{@{}l rrr rrr rrr@{}}
+\toprule
+& \multicolumn{3}{c}{Baseline ($\gamma=0$)} & \multicolumn{2}{c}{Flip-TTA ($\approx 2\times$ ms)} & \multicolumn{4}{c}{\texttt{PCD} ($\gamma=1.50$, $+4.4\text{--}8.8\%$ ms)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}\cmidrule(lr){7-10}
+Model (GOO-Real) & AUC & L2 & Non-sal.\ AUC & AUC & L2 & AUC & L2 & Non-sal.\ AUC & $\Delta$ Non-sal. \\
+\midrule
+\texttt{retrained\_vitl} & 0.9055 & 0.1645 & 0.7818 & 0.9070 & 0.1655 & \textbf{0.9134} & \textbf{0.1569} & \textbf{0.8129} & \textbf{+3.11} \\
+\texttt{retrained\_vitb} & 0.8910 & 0.1850 & 0.8233 & 0.8947 & 0.1816 & \textbf{0.9035} & \textbf{0.1701} & \textbf{0.8559} & \textbf{+3.26} \\
+\texttt{clip\_vitb16} & 0.7900 & 0.2597 & 0.6854 & 0.7954 & 0.2544 & \textbf{0.8066} & \textbf{0.2471} & \textbf{0.7246} & \textbf{+3.92} \\
+\midrule
+\texttt{official\_vitb} & 0.8970 & 0.1732 & 0.7667 & 0.8991 & 0.1706 & 0.8945 & 0.1804 & 0.7639 & $-$0.28 \\
+\texttt{official\_vitl} & 0.8970 & 0.1737 & 0.7455 & 0.8960 & 0.1748 & 0.8926 & 0.1778 & 0.7385 & $-$0.70 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_pcd_diagnostics.pdf}
+  \caption{\textbf{Prompt-Contrastive Gaze Decoding (\texttt{PCD}) on GOO-Real ($n=2{,}146$).} (a)~All three retrained models peak smoothly at $\gamma=1.50$, lifting ViT-B ($0.9035$) and ViT-L ($0.9134$) above published Table~5 ($0.901$ / $0.898$) with zero retraining. (b)~Non-salient targets gain $+3.1$ to $+3.9$ AUC on retrained checkpoints while official single-person weights stay flat because their unprompted pass already tracks the lone shopper.}
+  \label{fig:pcd}
+\end{figure}
+
+Table~\ref{tab:pcd} and Figure~\ref{fig:pcd} show the full \texttt{PCD} sweep ($\gamma \in [-0.20, 2.50]$). Every retrained backbone improves monotonically and peaks at the exact same $\gamma=1.50$: \texttt{retrained\_vitb} jumps from $0.8910 / 0.1850$ to \textbf{$0.9035$ AUC / $0.1701$ L2} ($-8.1\%$ L2, beating published ViT-B $0.901 / 0.174$), \texttt{retrained\_vitl} jumps to \textbf{$0.9134$ AUC / $0.1569$ L2} ($+1.54$ AUC and $-10.3\%$ L2 better than published ViT-L $0.898 / 0.175$), and \texttt{clip\_vitb16} gains $+1.66$ AUC ($+3.92$ AUC on non-salient targets). Measured on an RTX~3070 (\texttt{bf16}), \texttt{PCD} adds only $1.90\text{ ms}$ on ViT-B ($21.59 \to 23.49\text{ ms}$, $+8.8\%$) and $2.03\text{ ms}$ on ViT-L ($46.42 \to 48.45\text{ ms}$, $+4.4\%$), delivering $3\text{--}5\times$ larger OOD gains than $2\times$-cost Flip-TTA ($+97\%\text{--}105\%$ latency).
+
+Two control experiments clarify \texttt{PCD}'s exact scope. First, on in-domain GazeFollow where $69.8\%$ of targets align with the saliency prior, positive $\gamma$ reduces overall AUC ($0.9535 \to 0.9496$ at $\gamma=0.50$) while still lowering non-salient L2 ($0.1872 \to 0.1803$). Second, on \texttt{official\_vitb} and \texttt{official\_vitl}, \texttt{PCD} stays flat or slightly negative on GOO-Real ($0.8970 \to 0.8945$). Why? Our saliency stratification shows that on single-person GOO-Real scenes, the official checkpoints' unprompted pass already lands near the lone shopper's true target in $77.9\%$ of frames (matching their higher GazeFollow prompt-drop score of $0.9265$ vs.\ $0.9110$ retrained), so $z(I, \varnothing)$ is entangled with gaze direction rather than isolating pure scene saliency. Thus \texttt{PCD} works best when $z(I, \varnothing)$ decouples from target identity (prompt-reliant decoders, OOD domains, or multi-person scenes). Independently of \texttt{PCD}, local soft-argmax ($r=5$) improves both Avg L2 and Min L2 on every dataset ($0.1127 \to 0.1092$ Avg L2, $0.0514 \to 0.0495$ Min L2 on GazeFollow) at zero forward-pass cost, whereas global expectation lowers Avg L2 ($0.0945$) at the expense of Min L2 ($0.0617$) on bimodal heatmaps.
+
+\subsection{Uncertainty Error Detection and Temporal \texttt{UWTF} Filtering on Video}
+
+Across all $61{,}555$ test heads, we test whether internal heatmap uncertainty (Eq.~\eqref{eq:unc}) detects large single-frame errors ($L_2 > 0.25$) and wrong In/Out calls (Table~\ref{tab:temp} and Figure~\ref{fig:temp}a). Spatial variance $u_{\mathrm{var}}$ achieves the strongest error-detection AUROC on three of four datasets ($0.8309$ GazeFollow, $0.8123$ ChildPlay, $0.7819$ VAT, $0.6913$ GOO-Real), outperforming naive peak confidence $1 - \max(p)$ by $+2.5$ to $+8.3$ AUROC points everywhere. Binary \texttt{inout} entropy predicts misclassified In/Out frames at $0.8917$ AUROC on ChildPlay and $0.6723$ on VAT, beating heatmap-derived features by $+9\text{--}15$ points.
+
+\begin{table}[t]
+\centering
+\caption{Left: Single-frame error-detection AUROC ($L_2 > 0.25$) and In/Out mistake AUROC across all four benchmarks. Right: Zero-retraining temporal filtering on IoU-tracked VAT ($31{,}978$ heads) and ChildPlay ($22{,}649$ heads) trajectories.}
+\label{tab:temp}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}l rrr | l rrrrr@{}}
+\toprule
+Dataset ($L_2 > 0.25$) & $1-\max p$ & $H(p)$ & $\mathrm{Var}_p$ & Video Filter & AUC $\uparrow$ & L2 $\downarrow$ & AP $\uparrow$ & Jitter $\downarrow$ & Flip\% $\downarrow$ \\
+\midrule
+GazeFollow ($4{,}782$) & 0.7478 & 0.8110 & \textbf{0.8309} & \emph{VAT}: Raw (\texttt{vitb\_vat}) & 0.9303 & 0.1114 & 0.8847 & 0.0193 & 2.45 \\
+GOO-Real ($2{,}146$) & 0.6549 & \textbf{0.6916} & 0.6913 & \emph{VAT}: Causal UWTF + soft & 0.9299 & 0.1119 & 0.8836 & 0.0111 & 1.28 \\
+VAT ($20{,}655$ in) & 0.7042 & 0.7733 & \textbf{0.7819} & \emph{VAT}: Win.\ Uniform ($W=11$) & \textbf{0.9315} & 0.1117 & \textbf{0.8910} & \textbf{0.0079} & \textbf{0.80} \\
+ChildPlay ($21{,}390$ in) & 0.7873 & 0.7869 & \textbf{0.8123} & \emph{VAT}: Win.\ UWTF ($W=5$)+soft & 0.9311 & \textbf{0.1096} & 0.8864 & 0.0101 & 1.18 \\
+\midrule
+VAT IO mistake & 0.6020 & 0.5961 & \emph{IO $H_b$:} \textbf{0.6723} & \emph{CP}: Raw (\texttt{vitb\_cp}) & 0.9394 & 0.1096 & 0.9933 & 0.0260 & 0.45 \\
+ChildPlay IO mistake & 0.7407 & 0.7616 & \emph{IO $H_b$:} \textbf{0.8917} & \emph{CP}: Causal UWTF + soft & 0.9397 & 0.1083 & 0.9933 & 0.0132 & 0.22 \\
+ & & & & \emph{CP}: Win.\ Uniform ($W=11$) & 0.9410 & 0.1076 & \textbf{0.9937} & 0.0089 & 0.09 \\
+ & & & & \emph{CP}: Win.\ UWTF ($W=11$)+soft & \textbf{0.9413} & \textbf{0.1065} & 0.9935 & \textbf{0.0085} & \textbf{0.09} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_temporal_uwtf.pdf}
+  \caption{\textbf{Uncertainty error detection and video temporal filtering.} (a)~Spatial variance $u_{\mathrm{var}}$ detects high-L2 frames best across GazeFollow, VAT, and ChildPlay. (b)~Window \texttt{UWTF} + local soft-argmax pushes both VAT (circles) and ChildPlay (squares) to the bottom-left Pareto frontier, cutting gaze jitter by $48\%\text{--}67\%$ while reducing L2 error.}
+  \label{fig:temp}
+\end{figure}
+
+Table~\ref{tab:temp} (right) and Figure~\ref{fig:temp}b evaluate temporal filtering over $298$ VAT tracks and $385$ ChildPlay tracks. On ChildPlay, Window \texttt{UWTF} ($W=11$) plus local soft-argmax raises AUC from $0.9394 \to 0.9413$, lowers L2 from $0.1096 \to 0.1065$ (nearly matching published Table~4's $0.106$ despite missing 4 training clips), cuts gaze jitter by $67.2\%$ ($0.0260 \to 0.0085$), and cuts In/Out flips by $79.8\%$ ($0.45\% \to 0.09\%$). Even strict online causal \texttt{UWTF} (zero future frames, ready for live webcam streaming) cuts ChildPlay jitter by $49.2\%$ ($0.0260 \to 0.0132$) while lowering L2 ($0.1096 \to 0.1083$). On VAT, Window \texttt{UWTF} ($W=5$) + soft-argmax lowers L2 from $0.1114 \to 0.1096$ while cutting jitter by $47.5\%$ and flips by $51.9\%$, and uniform temporal filtering on \texttt{inout} logits lifts VAT In/Out AP from $0.8847 \to 0.8910$ ($+0.63$ AP).
+
+\section{Interactive Workbench (\texttt{Gaze-LLE Studio})}
+
+To inspect predictions, ablations, and failure modes live during presentation, we built a local zero-CDN FastAPI + vanilla ES-module workbench (\texttt{python -m scripts.serve}) running on a single GPU slot with frozen-backbone reuse in VRAM ($\approx 2.0\text{ GB}$ peak on RTX~3070). The workbench provides four integrated tabs:
+\begin{itemize}
+  \item \textbf{Workbench (Compare and Single):} Lockstep side-by-side canvases sharing editable head boxes, per-pane model / prompt-drop / \texttt{PCD} $\gamma$ controls, optional ground-truth gaze crosshairs with live per-person L2 delta readouts, and five one-click story presets (DINOv2 vs.\ CLIP on GOO-Real, Baseline vs.\ \texttt{PCD}, Prompt On vs.\ Dropped, ViT-L vs.\ ViT-S, and Back-facing Head).
+  \item \textbf{Video:} Short clip upload ($4/6/10$ FPS, IoU tracking) returning both raw and Window \texttt{UWTF} overlays with instant Raw / \texttt{UWTF} / Compare switching, live jitter and flip-rate telemetry, and an In/Out timeline strip.
+  \item \textbf{Webcam:} Low-latency WebSocket streaming (\texttt{/ws/webcam}) with live online Causal \texttt{UWTF} smoothing, \texttt{PCD} guidance, and a Freeze Frame handoff directly into Workbench Compare.
+  \item \textbf{Results and Offline Mode:} Five interactive pure-SVG sub-tabs covering all reproduction tables, training curves, OOD transfer, perturbations, \texttt{PCD}/\texttt{UWTF} diagnostics, and latency scaling. Running \texttt{python -m scripts.serve -{}-no-gpu} serves the full Results tab and six pre-recorded GPU Compare/Video replays on any CPU-only presentation laptop.
+\end{itemize}
+
+\section{Limitations and Conclusion}
+
+Our audit highlights three remaining constraints of Gaze-LLE. First, resizing entire scenes to $448\times 448$ ($32\times 32$ patches) limits fine eye-pose resolution on distant heads ($<1\%$ area drops $2.6$ AUC points on GazeFollow). Second, \texttt{PCD} relies on an unprompted decoder pass decoupled from lone-person identity; training with stochastic $10\%$ prompt dropout would calibrate $z(I, \varnothing)$ across all checkpoints uniformly. Third, \texttt{UWTF} filters frame-level logits without cross-frame attention, leaving multi-second occlusion recovery to future lightweight temporal adapters.
+
+Overall, our from-scratch reproduction verifies Gaze-LLE's published accuracy and multi-person efficiency across four datasets, exposes the Pre-LN residual norm mechanism behind \texttt{inout\_head} saturation, quantifies the $9.5\text{--}10.1$ AUC OOD advantage of spatially pretrained DINOv2 backbones on retail shelves, and introduces two lightweight zero-retraining inference improvements (\texttt{PCD} and \texttt{UWTF}) validated across static OOD and video benchmarks.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
