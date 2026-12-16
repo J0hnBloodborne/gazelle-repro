@@ -130,6 +130,8 @@ class InferenceEngine:
         self._active_model: GazeLLE | None = None
         self._active_transform = None
         self._active_trainable_params: int = 0
+        self._backbone_cache: dict[str, tuple[object, object]] = {}
+        self._max_cached_backbones: int = 4
 
     def _get_mtcnn(self):
         if self._mtcnn is None:
@@ -211,14 +213,22 @@ class InferenceEngine:
                 load_decoder_weights(model, preset.ckpt_path, strict=True)
                 model.to(self.device).eval()
         else:
-            if self._active_model is not None:
-                del self._active_model
-                self._active_model = None
-                if self.device.type == "cuda":
-                    torch.cuda.empty_cache()
-            model, transform = self._model_builder(
-                preset.backbone, preset.inout, existing_backbone=None
-            )
+            cached = self._backbone_cache.get(preset.backbone)
+            if cached is not None:
+                backbone, _ = cached
+                model, transform = self._model_builder(
+                    preset.backbone, preset.inout, existing_backbone=backbone
+                )
+            else:
+                if len(self._backbone_cache) >= self._max_cached_backbones:
+                    oldest_key = next(iter(self._backbone_cache))
+                    del self._backbone_cache[oldest_key]
+                    if self.device.type == "cuda":
+                        torch.cuda.empty_cache()
+                model, transform = self._model_builder(
+                    preset.backbone, preset.inout, existing_backbone=None
+                )
+                self._backbone_cache[preset.backbone] = (model.backbone, transform)
             load_decoder_weights(model, preset.ckpt_path, strict=True)
             model.to(self.device).eval()
 

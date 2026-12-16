@@ -872,8 +872,8 @@ async function startWebcam() {
     els.webcamToggleBtn.textContent = "Stop camera";
     els.freezeFrameBtn.disabled = false;
 
-    const MAX_IN_FLIGHT = 3;
-    const SEND_INTERVAL_MS = 45;
+    const MAX_IN_FLIGHT = 4;
+    const SEND_INTERVAL_MS = 35;
 
     const sendFrame = () => {
       if (!state.webcamRunning || ws.readyState !== WebSocket.OPEN) return;
@@ -884,13 +884,13 @@ async function startWebcam() {
         state.webcamTimer = setTimeout(sendFrame, 60);
         return;
       }
-      const scale = Math.min(1, 448 / vw);
+      const scale = Math.min(1, 384 / vw);
       const cw = Math.round(vw * scale);
       const ch = Math.round(vh * scale);
       state.webcamCaptureCanvas.width = cw;
       state.webcamCaptureCanvas.height = ch;
       state.webcamCaptureCanvas.getContext("2d").drawImage(els.webcamVideo, 0, 0, cw, ch);
-      const dataUrl = state.webcamCaptureCanvas.toDataURL("image/jpeg", 0.62);
+      const dataUrl = state.webcamCaptureCanvas.toDataURL("image/jpeg", 0.55);
       state.webcamInFlight += 1;
       ws.send(
         JSON.stringify({
