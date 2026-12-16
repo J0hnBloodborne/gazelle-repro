@@ -866,28 +866,32 @@ async function startWebcam() {
     const ws = new WebSocket(`${proto}//${location.host}/ws/webcam`);
     state.webcamWs = ws;
     state.webcamRunning = true;
-    state.webcamInFlight = false;
+    state.webcamInFlight = 0;
     state.webcamFpsEma = 0;
     state.webcamLastRecv = 0;
     els.webcamToggleBtn.textContent = "Stop camera";
     els.freezeFrameBtn.disabled = false;
 
+    const MAX_IN_FLIGHT = 3;
+    const SEND_INTERVAL_MS = 45;
+
     const sendFrame = () => {
-      if (!state.webcamRunning || state.webcamInFlight || ws.readyState !== WebSocket.OPEN) return;
+      if (!state.webcamRunning || ws.readyState !== WebSocket.OPEN) return;
+      if (state.webcamInFlight >= MAX_IN_FLIGHT) return;
       const vw = els.webcamVideo.videoWidth;
       const vh = els.webcamVideo.videoHeight;
       if (!vw || !vh) {
-        state.webcamTimer = setTimeout(sendFrame, 80);
+        state.webcamTimer = setTimeout(sendFrame, 60);
         return;
       }
-      const scale = Math.min(1, 640 / vw);
+      const scale = Math.min(1, 448 / vw);
       const cw = Math.round(vw * scale);
       const ch = Math.round(vh * scale);
       state.webcamCaptureCanvas.width = cw;
       state.webcamCaptureCanvas.height = ch;
       state.webcamCaptureCanvas.getContext("2d").drawImage(els.webcamVideo, 0, 0, cw, ch);
-      const dataUrl = state.webcamCaptureCanvas.toDataURL("image/jpeg", 0.78);
-      state.webcamInFlight = true;
+      const dataUrl = state.webcamCaptureCanvas.toDataURL("image/jpeg", 0.62);
+      state.webcamInFlight += 1;
       ws.send(
         JSON.stringify({
           image_b64: dataUrl,
@@ -897,11 +901,15 @@ async function startWebcam() {
           causal_uwtf: els.webcamUwtfToggle.checked,
         })
       );
+      if (state.webcamRunning && state.webcamInFlight < MAX_IN_FLIGHT) {
+        clearTimeout(state.webcamTimer);
+        state.webcamTimer = setTimeout(sendFrame, SEND_INTERVAL_MS);
+      }
     };
 
     ws.onopen = () => sendFrame();
     ws.onmessage = (ev) => {
-      state.webcamInFlight = false;
+      state.webcamInFlight = Math.max(0, state.webcamInFlight - 1);
       const data = JSON.parse(ev.data);
       if (data.error) {
         els.webcamTelemetry.textContent = data.error;
@@ -923,7 +931,7 @@ async function startWebcam() {
       });
       els.webcamTelemetry.textContent = `${state.webcamFpsEma.toFixed(1)} FPS · det ${data.detect_ms.toFixed(0)} ms · infer ${data.infer_ms.toFixed(1)} ms`;
       els.webcamPaneStats.textContent = `${data.boxes.length} people${els.webcamUwtfToggle.checked ? " · Causal UWTF" : ""}`;
-      if (state.webcamRunning) state.webcamTimer = setTimeout(sendFrame, 15);
+      if (state.webcamRunning) sendFrame();
     };
     ws.onclose = () => {
       if (state.webcamRunning) stopWebcam();

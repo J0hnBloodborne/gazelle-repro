@@ -489,6 +489,7 @@ def create_app(
         prev_boxes: list[list[float]] = []
         prev_ids: list[int] = []
         next_id = 0
+        frame_idx = 0
         smoother = OnlineCausalSmoother(alpha=0.45, beta=5.0)
         try:
             while True:
@@ -506,16 +507,31 @@ def create_app(
                 disable_prompt = bool(msg.get("disable_head_prompt", False))
                 gamma = float(msg.get("pcd_gamma", 0.0))
                 use_uwtf = bool(msg.get("causal_uwtf", False))
+                run_detect = (frame_idx % 3 == 0) or (not prev_boxes)
+                frame_idx += 1
                 try:
-                    res = await run_in_threadpool(
-                        engine.detect_and_predict,
-                        pil_img,
-                        chosen_model,
-                        disable_prompt,
-                        640,
-                        gamma,
-                        use_uwtf,
-                    )
+                    if run_detect:
+                        res = await run_in_threadpool(
+                            engine.detect_and_predict,
+                            pil_img,
+                            chosen_model,
+                            disable_prompt,
+                            320,
+                            gamma,
+                            use_uwtf,
+                        )
+                    else:
+                        res = await run_in_threadpool(
+                            engine.predict,
+                            pil_img,
+                            prev_boxes,
+                            chosen_model,
+                            disable_prompt,
+                            gamma,
+                            use_uwtf,
+                        )
+                        res["detect_ms"] = 0.0
+                        res["total_ms"] = res["infer_ms"]
                 except Exception as exc:
                     await websocket.send_json({"error": str(exc)})
                     continue

@@ -360,10 +360,16 @@ class InferenceEngine:
         model_id: str,
         disable_head_prompt: bool = False,
         pcd_gamma: float = 0.0,
+        return_raw_logits: bool = False,
     ) -> dict:
         with self._lock:
             return self._predict_unlocked(
-                pil_image, boxes, model_id, disable_head_prompt, pcd_gamma=pcd_gamma
+                pil_image,
+                boxes,
+                model_id,
+                disable_head_prompt,
+                pcd_gamma=pcd_gamma,
+                return_raw_logits=return_raw_logits,
             )
 
     def compare(
