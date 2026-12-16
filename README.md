@@ -264,6 +264,7 @@ Launch the interactive web workbench (`Workbench` Compare/Single with Story Pres
 
 ```bash
 python -m scripts.serve --port 8000                # live GPU workbench
+python -m scripts.serve --api-token auto --port 8000  # public API + browser login (pair with: tailscale funnel --bg 8000)
 python -m scripts.serve --no-gpu --port 8000       # offline laptop mode (saved replays + SVG results)
 python -m scripts.serve --export-data              # refresh gazelle/web/static/results_snapshot.json
 python -m scripts.serve --record-replays           # re-record offline Compare + Video replays on GPU

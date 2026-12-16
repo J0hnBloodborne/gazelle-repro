@@ -303,3 +303,67 @@ def test_compare_pcd_uwtf_and_offline_mode(tmp_path: Path):
     assert off_client.post("/api/detect", files={"image": ("a.jpg", img_bytes, "image/jpeg")}).status_code == 503
     assert off_client.post("/api/compare", files={"image": ("a.jpg", img_bytes, "image/jpeg")}).status_code == 503
     assert off_client.get("/api/replays/..%2Fsecret").status_code in (400, 404)
+
+
+def test_api_token_auth_cors_and_websocket(tmp_path: Path):
+    secret = "test-secret-token-123"
+    app = create_app(
+        engine=None,
+        root=tmp_path,
+        gpu_enabled=False,
+        api_token=secret,
+        cors_origins=["*"],
+    )
+    client = TestClient(app)
+
+    # /health stays open without leaking protected routes
+    r_health = client.get("/health")
+    assert r_health.status_code == 200
+    assert r_health.json() == {"status": "ok", "auth_required": True, "gpu_mode": False}
+
+    # Unauthenticated API and browser requests are blocked
+    assert client.get("/api/models").status_code == 401
+    r_root = client.get("/")
+    assert r_root.status_code == 401
+    assert "Enter API token" in r_root.text
+
+    # CORS preflight passes without auth
+    r_opt = client.options(
+        "/api/models",
+        headers={"Origin": "https://example.com", "Access-Control-Request-Method": "GET"},
+    )
+    assert r_opt.status_code == 200
+    assert r_opt.headers.get("access-control-allow-origin") == "*"
+
+    # Header and query auth work for API clients
+    assert client.get("/api/models", headers={"Authorization": f"Bearer {secret}"}).status_code == 200
+    assert client.get("/api/models", headers={"X-API-Key": secret}).status_code == 200
+    assert client.get(f"/api/models?token={secret}").status_code == 200
+    assert client.get("/api/models", headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+    # Browser login via POST /auth/login sets HttpOnly cookie
+    r_bad = client.post("/auth/login", data={"token": "wrong"}, follow_redirects=False)
+    assert r_bad.status_code == 401
+    r_ok = client.post("/auth/login", data={"token": secret}, follow_redirects=False)
+    assert r_ok.status_code == 303
+    assert client.get("/").status_code == 200
+    assert client.get("/api/models").status_code == 200
+
+    # Fresh client: /?token=<valid> sets cookie and strips token via redirect
+    client2 = TestClient(app)
+    r_q = client2.get(f"/?token={secret}", follow_redirects=False)
+    assert r_q.status_code == 303
+    assert r_q.headers["location"] == "/"
+    assert client2.get("/api/models").status_code == 200
+
+    # WebSocket rejects unauthenticated connections and accepts valid token
+    anon = TestClient(app)
+    try:
+        with anon.websocket_connect("/ws/webcam"):
+            raise AssertionError("Unauthenticated websocket should be rejected")
+    except Exception:
+        pass
+
+    with anon.websocket_connect(f"/ws/webcam?token={secret}") as ws:
+        msg = ws.receive_json()
+        assert "disabled in --no-gpu mode" in msg["error"]

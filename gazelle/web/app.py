@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import io
 import json
 import re
@@ -12,9 +13,19 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
@@ -42,6 +53,42 @@ REPLAY_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 MEDIA_NAME_RE = re.compile(r"^[a-z0-9_.-]{1,80}$")
 ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov"}
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+AUTH_COOKIE_NAME = "gazelle_token"
+
+
+def _login_html(error: str = "") -> str:
+    err_html = f'<p style="color:#b91c1c;margin:0 0 12px;font-size:14px;">{error}</p>' if error else ""
+    return (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Gaze-LLE Studio - Sign in</title></head>"
+        "<body style='font-family:system-ui,sans-serif;background:#f4f6f9;display:grid;"
+        "place-items:center;min-height:100vh;margin:0;color:#0f172a;'>"
+        "<form method='post' action='/auth/login' style='background:#fff;padding:28px;"
+        "border-radius:10px;border:1px solid #e2e8f0;width:min(340px,90vw);'>"
+        "<h1 style='margin:0 0 6px;font-size:18px;'>Gaze-LLE Studio</h1>"
+        "<p style='margin:0 0 16px;font-size:13px;color:#475569;'>Enter API token to access the workbench.</p>"
+        f"{err_html}"
+        "<input name='token' type='password' placeholder='API token' autofocus required "
+        "style='width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;"
+        "border-radius:6px;margin-bottom:12px;font-size:14px;'>"
+        "<button type='submit' style='width:100%;padding:9px;background:#1d4ed8;color:#fff;"
+        "border:0;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;'>Unlock</button>"
+        "</form></body></html>"
+    )
+
+
+def _extract_token(headers, cookies, query_params) -> str:
+    auth = headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    api_key = headers.get("x-api-key", "")
+    if api_key:
+        return api_key.strip()
+    cookie_tok = cookies.get(AUTH_COOKIE_NAME, "")
+    if cookie_tok:
+        return cookie_tok.strip()
+    return str(query_params.get("token", "")).strip()
 
 
 def _open_image_bytes(raw: bytes) -> Image.Image:
@@ -150,8 +197,10 @@ def create_app(
     root: Path = Path("."),
     default_model: str | None = None,
     gpu_enabled: bool = True,
+    api_token: str | None = None,
+    cors_origins: list[str] | None = None,
 ) -> FastAPI:
-    """Create the Gaze-LLE Studio FastAPI app with optional injected engine or offline mode."""
+    """Create the Gaze-LLE Studio FastAPI app with optional injected engine, offline mode, or token auth."""
     root = Path(root)
     presets = engine.presets if engine is not None else discover_models(root)
     if engine is None:
@@ -167,8 +216,44 @@ def create_app(
         else default_model_id(presets)
     )
     tmp_root = root / "runs" / "web_tmp"
+    token_secret = api_token.strip() if api_token else None
 
     app = FastAPI(title="Gaze-LLE Studio")
+
+    def _token_ok(candidate: str) -> bool:
+        return bool(token_secret and candidate and hmac.compare_digest(candidate, token_secret))
+
+    if token_secret:
+
+        @app.middleware("http")
+        async def _auth_middleware(request: Request, call_next):
+            path = request.url.path
+            if request.method == "OPTIONS" or path in ("/health", "/auth/login"):
+                return await call_next(request)
+
+            query_tok = str(request.query_params.get("token", "")).strip()
+            if path == "/" and request.method == "GET" and _token_ok(query_tok):
+                resp = RedirectResponse(url="/", status_code=303)
+                resp.set_cookie(AUTH_COOKIE_NAME, token_secret, httponly=True, samesite="lax")
+                return resp
+
+            cand = _extract_token(request.headers, request.cookies, request.query_params)
+            if _token_ok(cand):
+                return await call_next(request)
+
+            if path == "/" and request.method == "GET":
+                return HTMLResponse(_login_html(), status_code=401)
+            return JSONResponse({"detail": "Invalid or missing API token"}, status_code=401)
+
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_origins),
+            allow_credentials=False,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -178,6 +263,24 @@ def create_app(
                 status_code=503,
                 detail="Live inference is disabled in --no-gpu offline replay mode",
             )
+
+    @app.get("/health")
+    def health():
+        return {
+            "status": "ok",
+            "auth_required": bool(token_secret),
+            "gpu_mode": gpu_enabled,
+        }
+
+    @app.post("/auth/login")
+    def auth_login(token: Annotated[str, Form()] = ""):
+        if not token_secret:
+            return RedirectResponse(url="/", status_code=303)
+        if not _token_ok(token.strip()):
+            return HTMLResponse(_login_html("Invalid API token."), status_code=401)
+        resp = RedirectResponse(url="/", status_code=303)
+        resp.set_cookie(AUTH_COOKIE_NAME, token_secret, httponly=True, samesite="lax")
+        return resp
 
     @app.get("/", response_class=HTMLResponse)
     def index():
@@ -318,6 +421,11 @@ def create_app(
 
     @app.websocket("/ws/webcam")
     async def ws_webcam(websocket: WebSocket):
+        if token_secret:
+            cand = _extract_token(websocket.headers, websocket.cookies, websocket.query_params)
+            if not _token_ok(cand):
+                await websocket.close(code=4401)
+                return
         await websocket.accept()
         if not gpu_enabled:
             await websocket.send_json({"error": "Webcam inference disabled in --no-gpu mode"})

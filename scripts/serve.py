@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
@@ -147,6 +149,17 @@ def main():
         action="store_true",
         help="Record preset Compare + Video replays on GPU for offline --no-gpu mode and exit",
     )
+    parser.add_argument(
+        "--api-token",
+        default=None,
+        help="Require Bearer/X-API-Key/cookie token on all routes (pass 'auto' to generate one, or set GAZELLE_API_TOKEN)",
+    )
+    parser.add_argument(
+        "--cors-origin",
+        action="append",
+        default=None,
+        help="Allowed CORS origin (repeatable; defaults to '*' when --api-token is enabled)",
+    )
     args = parser.parse_args()
 
     if args.export_data:
@@ -172,14 +185,32 @@ def main():
         print(f"Pre-warming {initial_id} on {engine.device_label}...", flush=True)
         engine.ensure_model(initial_id)
 
+    raw_token = args.api_token if args.api_token is not None else os.environ.get("GAZELLE_API_TOKEN")
+    generated_token = False
+    if raw_token and raw_token.strip().lower() == "auto":
+        api_token = secrets.token_urlsafe(24)
+        generated_token = True
+    else:
+        api_token = raw_token.strip() if raw_token else None
+
+    cors_origins = args.cors_origin
+    if cors_origins is None and api_token:
+        cors_origins = ["*"]
+
     app = create_app(
         engine=engine,
         root=Path("."),
         default_model=initial_id,
         gpu_enabled=not args.no_gpu,
+        api_token=api_token,
+        cors_origins=cors_origins,
     )
     mode_tag = "offline replay mode" if args.no_gpu else engine.device_label
     print(f"Gaze-LLE Studio running at http://{args.host}:{args.port} ({mode_tag})", flush=True)
+    if api_token:
+        tok_display = api_token if generated_token else "<from --api-token / GAZELLE_API_TOKEN>"
+        print(f"Auth enabled (Bearer / X-API-Key / browser login). Token: {tok_display}", flush=True)
+        print(f"Expose publicly with Tailscale Funnel: tailscale funnel --bg {args.port}", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 
