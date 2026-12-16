@@ -151,8 +151,15 @@ def main():
     )
     parser.add_argument(
         "--api-token",
+        "--auth-password",
+        dest="api_token",
         default=None,
-        help="Require Bearer/X-API-Key/cookie token on all routes (pass 'auto' to generate one, or set GAZELLE_API_TOKEN)",
+        help="Require token/password on all routes (pass 'auto' to generate one, or set GAZELLE_API_TOKEN)",
+    )
+    parser.add_argument(
+        "--auth-user",
+        default=None,
+        help="Optional username for login form + HTTP Basic auth (or set GAZELLE_AUTH_USER)",
     )
     parser.add_argument(
         "--cors-origin",
@@ -192,6 +199,8 @@ def main():
         generated_token = True
     else:
         api_token = raw_token.strip() if raw_token else None
+    raw_user = args.auth_user if args.auth_user is not None else os.environ.get("GAZELLE_AUTH_USER")
+    api_user = raw_user.strip() if raw_user else None
 
     cors_origins = args.cors_origin
     if cors_origins is None and api_token:
@@ -203,14 +212,17 @@ def main():
         default_model=initial_id,
         gpu_enabled=not args.no_gpu,
         api_token=api_token,
+        api_user=api_user,
         cors_origins=cors_origins,
     )
     mode_tag = "offline replay mode" if args.no_gpu else engine.device_label
     print(f"Gaze-LLE Studio running at http://{args.host}:{args.port} ({mode_tag})", flush=True)
     if api_token:
-        tok_display = api_token if generated_token else "<from --api-token / GAZELLE_API_TOKEN>"
-        print(f"Auth enabled (Bearer / X-API-Key / browser login). Token: {tok_display}", flush=True)
-        print(f"Expose publicly with Tailscale Funnel: tailscale funnel --bg {args.port}", flush=True)
+        if api_user:
+            print(f"Auth enabled (username '{api_user}' + password / HTTP Basic).", flush=True)
+        else:
+            tok_display = api_token if generated_token else "<from --api-token / GAZELLE_API_TOKEN>"
+            print(f"Auth enabled (Bearer / X-API-Key / browser login). Token: {tok_display}", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

@@ -367,3 +367,39 @@ def test_api_token_auth_cors_and_websocket(tmp_path: Path):
     with anon.websocket_connect(f"/ws/webcam?token={secret}") as ws:
         msg = ws.receive_json()
         assert "disabled in --no-gpu mode" in msg["error"]
+
+
+def test_username_and_password_auth(tmp_path: Path):
+    app = create_app(
+        engine=None,
+        root=tmp_path,
+        gpu_enabled=False,
+        api_user="rolaf",
+        api_token="secretpass",
+    )
+    client = TestClient(app)
+
+    r_root = client.get("/")
+    assert r_root.status_code == 401
+    assert "placeholder='Username'" in r_root.text
+    assert "placeholder='Password'" in r_root.text
+
+    # Wrong username or wrong password fails
+    assert client.post("/auth/login", data={"username": "other", "token": "secretpass"}).status_code == 401
+    assert client.post("/auth/login", data={"username": "rolaf", "token": "wrong"}).status_code == 401
+
+    # Valid Basic auth works for API clients
+    good_basic = base64.b64encode(b"rolaf:secretpass").decode("ascii")
+    bad_basic = base64.b64encode(b"other:secretpass").decode("ascii")
+    assert client.get("/api/models", headers={"Authorization": f"Basic {bad_basic}"}).status_code == 401
+    assert client.get("/api/models", headers={"Authorization": f"Basic {good_basic}"}).status_code == 200
+
+    # Valid form login sets cookie and unlocks UI + API
+    r_ok = client.post(
+        "/auth/login",
+        data={"username": "rolaf", "token": "secretpass"},
+        follow_redirects=False,
+    )
+    assert r_ok.status_code == 303
+    assert client.get("/").status_code == 200
+    assert client.get("/api/models").status_code == 200

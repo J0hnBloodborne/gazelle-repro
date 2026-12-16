@@ -56,8 +56,26 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 AUTH_COOKIE_NAME = "gazelle_token"
 
 
-def _login_html(error: str = "") -> str:
+def _login_html(error: str = "", require_user: bool = False) -> str:
     err_html = f'<p style="color:#b91c1c;margin:0 0 12px;font-size:14px;">{error}</p>' if error else ""
+    input_style = (
+        "width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;"
+        "border-radius:6px;margin-bottom:12px;font-size:14px;"
+    )
+    if require_user:
+        prompt = "Sign in to access Gaze-LLE Studio."
+        fields = (
+            f"<input name='username' type='text' placeholder='Username' autocomplete='username' "
+            f"autofocus required style='{input_style}'>"
+            f"<input name='token' type='password' placeholder='Password' autocomplete='current-password' "
+            f"required style='{input_style}'>"
+        )
+    else:
+        prompt = "Enter API token to access the workbench."
+        fields = (
+            f"<input name='token' type='password' placeholder='API token' "
+            f"autofocus required style='{input_style}'>"
+        )
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -67,15 +85,27 @@ def _login_html(error: str = "") -> str:
         "<form method='post' action='/auth/login' style='background:#fff;padding:28px;"
         "border-radius:10px;border:1px solid #e2e8f0;width:min(340px,90vw);'>"
         "<h1 style='margin:0 0 6px;font-size:18px;'>Gaze-LLE Studio</h1>"
-        "<p style='margin:0 0 16px;font-size:13px;color:#475569;'>Enter API token to access the workbench.</p>"
+        f"<p style='margin:0 0 16px;font-size:13px;color:#475569;'>{prompt}</p>"
         f"{err_html}"
-        "<input name='token' type='password' placeholder='API token' autofocus required "
-        "style='width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;"
-        "border-radius:6px;margin-bottom:12px;font-size:14px;'>"
+        f"{fields}"
         "<button type='submit' style='width:100%;padding:9px;background:#1d4ed8;color:#fff;"
-        "border:0;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;'>Unlock</button>"
+        "border:0;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;'>Sign in</button>"
         "</form></body></html>"
     )
+
+
+def _extract_basic_creds(headers) -> tuple[str, str] | None:
+    auth = headers.get("authorization", "")
+    if not auth.lower().startswith("basic "):
+        return None
+    try:
+        decoded = base64.b64decode(auth[6:].strip()).decode("utf-8")
+    except Exception:
+        return None
+    if ":" not in decoded:
+        return None
+    user, pwd = decoded.split(":", 1)
+    return user, pwd
 
 
 def _extract_token(headers, cookies, query_params) -> str:
@@ -198,9 +228,10 @@ def create_app(
     default_model: str | None = None,
     gpu_enabled: bool = True,
     api_token: str | None = None,
+    api_user: str | None = None,
     cors_origins: list[str] | None = None,
 ) -> FastAPI:
-    """Create the Gaze-LLE Studio FastAPI app with optional injected engine, offline mode, or token auth."""
+    """Create the Gaze-LLE Studio FastAPI app with optional injected engine, offline mode, or auth."""
     root = Path(root)
     presets = engine.presets if engine is not None else discover_models(root)
     if engine is None:
@@ -217,11 +248,27 @@ def create_app(
     )
     tmp_root = root / "runs" / "web_tmp"
     token_secret = api_token.strip() if api_token else None
+    user_secret = api_user.strip() if api_user else None
+    cookie_value = f"{user_secret}:{token_secret}" if (user_secret and token_secret) else token_secret
 
     app = FastAPI(title="Gaze-LLE Studio")
 
     def _token_ok(candidate: str) -> bool:
         return bool(token_secret and candidate and hmac.compare_digest(candidate, token_secret))
+
+    def _request_authorized(headers, cookies, query_params) -> bool:
+        if not token_secret:
+            return True
+        if user_secret:
+            basic = _extract_basic_creds(headers)
+            if basic is not None:
+                return hmac.compare_digest(basic[0], user_secret) and hmac.compare_digest(
+                    basic[1], token_secret
+                )
+            cookie_tok = cookies.get(AUTH_COOKIE_NAME, "").strip()
+            return bool(cookie_value and cookie_tok and hmac.compare_digest(cookie_tok, cookie_value))
+        cand = _extract_token(headers, cookies, query_params)
+        return _token_ok(cand)
 
     if token_secret:
 
@@ -231,19 +278,19 @@ def create_app(
             if request.method == "OPTIONS" or path in ("/health", "/auth/login"):
                 return await call_next(request)
 
-            query_tok = str(request.query_params.get("token", "")).strip()
-            if path == "/" and request.method == "GET" and _token_ok(query_tok):
-                resp = RedirectResponse(url="/", status_code=303)
-                resp.set_cookie(AUTH_COOKIE_NAME, token_secret, httponly=True, samesite="lax")
-                return resp
+            if not user_secret:
+                query_tok = str(request.query_params.get("token", "")).strip()
+                if path == "/" and request.method == "GET" and _token_ok(query_tok):
+                    resp = RedirectResponse(url="/", status_code=303)
+                    resp.set_cookie(AUTH_COOKIE_NAME, token_secret, httponly=True, samesite="lax")
+                    return resp
 
-            cand = _extract_token(request.headers, request.cookies, request.query_params)
-            if _token_ok(cand):
+            if _request_authorized(request.headers, request.cookies, request.query_params):
                 return await call_next(request)
 
             if path == "/" and request.method == "GET":
-                return HTMLResponse(_login_html(), status_code=401)
-            return JSONResponse({"detail": "Invalid or missing API token"}, status_code=401)
+                return HTMLResponse(_login_html(require_user=bool(user_secret)), status_code=401)
+            return JSONResponse({"detail": "Invalid or missing credentials"}, status_code=401)
 
     if cors_origins:
         app.add_middleware(
@@ -273,13 +320,21 @@ def create_app(
         }
 
     @app.post("/auth/login")
-    def auth_login(token: Annotated[str, Form()] = ""):
+    def auth_login(
+        token: Annotated[str, Form()] = "",
+        username: Annotated[str, Form()] = "",
+    ):
         if not token_secret:
             return RedirectResponse(url="/", status_code=303)
-        if not _token_ok(token.strip()):
-            return HTMLResponse(_login_html("Invalid API token."), status_code=401)
+        user_ok = (not user_secret) or hmac.compare_digest(username.strip(), user_secret)
+        if not (user_ok and _token_ok(token.strip())):
+            msg = "Invalid username or password." if user_secret else "Invalid API token."
+            return HTMLResponse(
+                _login_html(msg, require_user=bool(user_secret)),
+                status_code=401,
+            )
         resp = RedirectResponse(url="/", status_code=303)
-        resp.set_cookie(AUTH_COOKIE_NAME, token_secret, httponly=True, samesite="lax")
+        resp.set_cookie(AUTH_COOKIE_NAME, cookie_value or token_secret, httponly=True, samesite="lax")
         return resp
 
     @app.get("/", response_class=HTMLResponse)
@@ -421,11 +476,11 @@ def create_app(
 
     @app.websocket("/ws/webcam")
     async def ws_webcam(websocket: WebSocket):
-        if token_secret:
-            cand = _extract_token(websocket.headers, websocket.cookies, websocket.query_params)
-            if not _token_ok(cand):
-                await websocket.close(code=4401)
-                return
+        if token_secret and not _request_authorized(
+            websocket.headers, websocket.cookies, websocket.query_params
+        ):
+            await websocket.close(code=4401)
+            return
         await websocket.accept()
         if not gpu_enabled:
             await websocket.send_json({"error": "Webcam inference disabled in --no-gpu mode"})
