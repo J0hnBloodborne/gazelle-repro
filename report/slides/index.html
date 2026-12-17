@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reproducing and Auditing Gaze-LLE · AI-441 viva</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --ink:#16181d; --ink2:#4f5562; --ink3:#878d99; --line:#e3e5ea; --soft:#f4f5f7;
+  --ours:#257de0; --oursSoft:#edf4fd; --alt:#f47230; --ref:#a3a9b3; --c3:#00a58a;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#24272d;overflow:hidden}
+body{font-family:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+#stage{position:absolute;width:1920px;height:1080px;transform-origin:0 0}
+.slide{position:absolute;inset:0;width:1920px;height:1080px;background:#fff;padding:60px 96px 0;display:none;flex-direction:column}
+.slide.on{display:flex}
+.k{font-size:19px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink3);font-weight:600}
+h1{font-size:50px;font-weight:650;letter-spacing:-.012em;margin:0;line-height:1.12}
+.lede{font-size:27px;color:var(--ink2);margin:14px 0 0;max-width:1650px;line-height:1.38}
+.body{flex:1;display:flex;gap:72px;margin-top:40px;min-height:0}
+.col{display:flex;flex-direction:column;min-width:0}
+.foot{position:absolute;left:96px;right:96px;bottom:30px;display:flex;justify-content:space-between;font-size:17px;color:var(--ink3);border-top:1px solid var(--line);padding-top:12px}
+.num{font-variant-numeric:tabular-nums}
+.h3{font-size:22px;font-weight:650;color:var(--ink);margin:0 0 14px}
+.h3 span{font-weight:400;color:var(--ink3)}
+.note{font-size:23px;color:var(--ink2);line-height:1.45}
+p.txt{font-size:24px;line-height:1.45;color:var(--ink2);margin:0 0 14px}
+p.txt b{color:var(--ink);font-weight:650}
+ul.pl{margin:0;padding:0;list-style:none;font-size:24px;line-height:1.42;color:var(--ink2)}
+ul.pl li{padding:9px 0 9px 22px;position:relative;border-bottom:1px solid var(--line)}
+ul.pl li:last-child{border-bottom:none}
+ul.pl li::before{content:"";position:absolute;left:0;top:22px;width:8px;height:8px;border-radius:2px;background:var(--ink3)}
+ul.pl b{color:var(--ink);font-weight:650}
+table.t{border-collapse:collapse;font-size:23px;font-variant-numeric:tabular-nums;width:100%}
+.t th{font-size:17px;color:var(--ink3);font-weight:600;text-align:right;padding:0 0 10px 26px;border-bottom:1.5px solid var(--ink);letter-spacing:.02em;white-space:nowrap}
+.t td{padding:10px 0 10px 26px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.t th:first-child,.t td:first-child{text-align:left;padding-left:16px}
+.t td.l,.t th.l{text-align:left}
+.t td.wrap{white-space:normal}
+.t tr.ours td:first-child{box-shadow:inset 4px 0 var(--ours)}
+.t tr.ours td{background:var(--oursSoft)}
+.t tr.grp td{color:var(--ink3);font-size:16px;text-transform:uppercase;letter-spacing:.07em;font-weight:600;padding-top:20px;padding-bottom:6px;border-bottom:none;background:none;box-shadow:none}
+.t .m{color:var(--ink3)}
+.t b{font-weight:700}
+.t.small{font-size:20px}
+.t.small td{padding-top:8px;padding-bottom:8px}
+.lg{display:flex;gap:28px;font-size:19px;color:var(--ink2);margin-bottom:10px}
+.lg i{display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:8px;vertical-align:-1px}
+.eq{font-family:"Cambria Math","Cambria","STIX Two Math","Times New Roman",serif;font-size:36px;color:var(--ink);letter-spacing:.01em}
+.eq.s{font-size:28px}
+.eqbox{border-left:4px solid var(--ours);padding:14px 0 14px 26px;margin:0 0 22px}
+.bt{display:flex;align-items:center;gap:12px}
+.bt .tr{height:26px;position:relative}
+.bt .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:0 4px 4px 0}
+.bt span{min-width:80px}
+.tag{display:inline-block;font-size:15px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--ours);border:1.5px solid var(--ours);border-radius:4px;padding:1px 7px;margin-left:10px;vertical-align:4px}
+.flow{display:flex;flex-direction:column;gap:0}
+.flow div{font-size:23px;color:var(--ink2);padding:12px 0 12px 20px;border-left:3px solid var(--line);position:relative}
+.flow div b{color:var(--ink);font-weight:650}
+.flow div.bad{border-left-color:var(--alt)}
+.flow div.fix{border-left-color:var(--ours)}
+figure{margin:0}
+figcaption{font-size:22px;color:var(--ink2);margin-top:10px;line-height:1.4}
+svg text{font-family:"Inter","Segoe UI",system-ui,sans-serif}
+#notes{position:fixed;left:0;right:0;bottom:0;max-height:34vh;overflow:auto;background:#111318;color:#e9eaee;font:16px/1.5 "Segoe UI",system-ui,sans-serif;padding:14px 22px;display:none;z-index:9}
+#notes.on{display:block}
+#notes .t{color:#8fb9f0;font-weight:600;margin-right:10px}
+aside.notes{display:none}
+#hint{position:fixed;right:14px;top:10px;color:#80858f;font:13px "Segoe UI",sans-serif}
+@media print{
+  @page{size:1920px 1080px;margin:0}
+  html,body{overflow:visible;background:#fff;height:auto}
+  #stage{position:static;transform:none!important;width:auto;height:auto}
+  .slide{display:flex!important;position:relative;break-after:page;page-break-after:always}
+  #notes,#hint{display:none!important}
+}
+</style>
+</head>
+<body>
+<div id="hint">← → navigate · N notes · F fullscreen</div>
+<div id="stage">
+
+<!-- 1 Title -->
+<section class="slide">
+  <h1 style="font-size:76px;margin-top:150px;max-width:1500px">Reproducing and Auditing Gaze-LLE</h1>
+  <div class="lede" style="font-size:34px;max-width:1500px;margin-top:20px">Cross-dataset spatial transfer, prompt-contrastive decoding, and uncertainty-weighted temporal gaze filtering</div>
+  <div style="width:120px;height:4px;background:var(--ours);margin:56px 0 44px"></div>
+  <table class="t" style="width:auto;font-size:24px">
+    <tr><td class="m" style="padding-left:0;border:none">Course</td><td class="l" style="border:none">AI-441 Computer Vision</td></tr>
+    <tr><td class="m" style="padding-left:0;border:none">Team</td><td class="l" style="border:none">Muhammad Abdullah (2023342) · Muhammad Rohaan Mirza (2023495)</td></tr>
+    <tr><td class="m" style="padding-left:0;border:none">Instructor</td><td class="l" style="border:none">Dr. Khurram Jadoon</td></tr>
+    <tr><td class="m" style="padding-left:0;border:none">Target paper</td><td class="l" style="border:none">Ryan et al., “Gaze-LLE: Gaze Target Estimation via Large-Scale Learned Encoders”, CVPR 2025 Highlight, arXiv:2412.09586</td></tr>
+    <tr><td class="m" style="padding-left:0;border:none">Code</td><td class="l" style="border:none">github.com/J0hnBloodborne/gazelle-repro</td></tr>
+    <tr><td class="m" style="padding-left:0;border:none">Date</td><td class="l" style="border:none">December 2026</td></tr>
+  </table>
+  <aside class="notes">0:30. Names, course, target paper. One sentence: we rebuilt Gaze-LLE from scratch, verified it against the official weights, audited it on four datasets, and added three inference-time methods that need no retraining.</aside>
+</section>
+
+<!-- 2 Task -->
+<section class="slide">
+  <h1>Gaze target estimation</h1>
+  <div class="lede">For each person in an image, predict where that person is looking. The head box tells the model which person to answer for.</div>
+  <figure style="margin-top:34px">
+    <img src="img/task_scene.png" style="width:1728px;display:block" alt="Scene with three people and per-person predicted gaze heatmaps">
+    <figcaption>Three head boxes on one image. The image is encoded once, and each head box gives a separate heatmap.</figcaption>
+  </figure>
+  <div class="body" style="margin-top:26px;gap:96px">
+    <div class="col" style="flex:1">
+      <div class="h3">Input</div>
+      <p class="txt">RGB image <i>I</i> and head boxes <i>b</i><sub>1</sub> … <i>b</i><sub>N</sub>, normalized to [0, 1].</p>
+    </div>
+    <div class="col" style="flex:1.4">
+      <div class="h3">Output, per person</div>
+      <p class="txt">A 64×64 gaze heatmap (argmax = predicted target) and, on video datasets, an In/Out probability: is the target inside the frame?</p>
+    </div>
+  </div>
+  <aside class="notes">0:45. Point at the three boxes. Same image, different prompt, different heatmap. Two outputs: spatial heatmap, and binary In/Out for VAT and ChildPlay.</aside>
+</section>
+
+<!-- 3 Architecture -->
+<section class="slide">
+  <h1>Gaze-LLE architecture</h1>
+  <div class="lede">A frozen DINOv2 encoder, a head-box prompt and a small Transformer decoder. Only the projection layer, two prompt tokens and the decoder are trained.</div>
+  <div style="margin-top:30px" id="arch"></div>
+  <div class="body" style="margin-top:18px;gap:80px">
+    <div class="col" style="flex:1">
+      <div class="h3">Parameters <span>· frozen vs trained</span></div>
+      <div id="params"></div>
+    </div>
+    <div class="col" style="flex:1.15">
+      <table class="t small">
+        <tr><th></th><th class="l">Prior multi-branch methods</th><th class="l">Gaze-LLE</th></tr>
+        <tr><td class="m">Scene encoding</td><td class="l">Separate scene encoder</td><td class="l">One frozen ViT pass per image</td></tr>
+        <tr><td class="m">Per-person cost</td><td class="l">Head-crop branch run per person</td><td class="l">One added token on the mask</td></tr>
+        <tr><td class="m">Auxiliary models</td><td class="l">Depth or 3D-gaze networks</td><td class="l">None</td></tr>
+        <tr><td class="m">Trainable params</td><td class="l">Tens of millions</td><td class="l">2.83M (ViT-B/14)</td></tr>
+      </table>
+    </div>
+  </div>
+  <aside class="notes">1:30. Walk left to right. Key points: the ViT runs once per image regardless of person count. The head prompt is one learned vector added on the patch cells inside the head box.</aside>
+</section>
+
+<!-- 4 Training -->
+<section class="slide">
+  <h1>Training objective and schedule</h1>
+  <div class="eqbox" style="margin-top:40px">
+    <div class="eq">ℒ = BCE(σ(<i>ẑ</i>), <i>G</i>)<sub style="font-size:.6em"> in-frame heads</sub> + λ<sub style="font-size:.6em">io</sub> · BCEWithLogits(<i>o</i>, <i>y</i>)</div>
+  </div>
+  <div class="body" style="margin-top:20px">
+    <div class="col" style="flex:1">
+      <ul class="pl">
+        <li><b>Heatmap target <i>G</i>:</b> 64×64 Gaussian, σ = 3, peak 1.0. Pixel-wise BCE, masked to in-frame heads.</li>
+        <li><b>In/Out term:</b> video datasets only, weighted by λ<sub>io</sub>.</li>
+        <li><b>Augmentation, p = 0.5 each:</b> random crop that keeps the head box and the in-frame target; horizontal flip; ±20% head-box jitter.</li>
+        <li><b>GazeFollow run:</b> Kaggle 2×T4, fp16, effective batch 60, Adam, cosine schedule.</li>
+      </ul>
+    </div>
+    <div class="col" style="flex:1.1">
+      <div class="h3">Schedule per dataset</div>
+      <table class="t">
+        <tr><th></th><th>Init</th><th>Epochs</th><th>Frames</th><th>lr</th><th>lr<sub>io</sub></th><th>λ<sub>io</sub></th></tr>
+        <tr><td>GazeFollow</td><td class="m">scratch</td><td>15</td><td class="m">all</td><td>1e-3</td><td class="m">–</td><td class="m">–</td></tr>
+        <tr><td>VAT</td><td class="m">GazeFollow</td><td>8</td><td>every 6th</td><td>1e-5</td><td>1e-2</td><td>1.0</td></tr>
+        <tr><td>ChildPlay</td><td class="m">GazeFollow</td><td>3</td><td>every 3rd</td><td>1e-4</td><td>2e-4</td><td>0.1</td></tr>
+      </table>
+      <p class="note" style="margin-top:18px">“scratch” means the decoder and prompt tokens start from random initialization; the ViT is always frozen. ChildPlay epoch count was selected on the validation split. All evaluation runs locally on an RTX 3070 in bf16.</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. The loss is the paper's. Fine-tuning starts from our own GazeFollow checkpoint, not the official one.</aside>
+</section>
+
+<!-- 5 Datasets -->
+<section class="slide">
+  <h1>Datasets and preprocessing</h1>
+  <div class="lede">Two image datasets and two video datasets. GOO-Real is used only for testing.</div>
+  <div class="body" style="flex-direction:column;gap:26px">
+    <table class="t">
+      <tr><th>Dataset</th><th class="l">Domain</th><th>Test frames</th><th>Test heads</th><th>In-frame</th><th class="l">Role</th><th class="l">Preprocessing</th></tr>
+      <tr><td>GazeFollow</td><td class="l">Static photos</td><td>4,782</td><td>4,782</td><td>100%</td><td class="l">Train + test</td><td class="l wrap">Drop inout = −1, clamp boxes; ≤10 annotators per test head</td></tr>
+      <tr><td>VideoAttentionTarget</td><td class="l">TV clips</td><td>13,127</td><td>31,978</td><td>65%</td><td class="l">Fine-tune + test</td><td class="l wrap">11-frame edge-padded moving average on head tracks</td></tr>
+      <tr><td>ChildPlay</td><td class="l">YouTube, children</td><td>9,934</td><td>22,649</td><td>94%</td><td class="l">Fine-tune + test</td><td class="l wrap">Rebuilt via yt-dlp; drop 4 ambiguous classes</td></tr>
+      <tr><td>GOO-Real</td><td class="l">Retail shelves</td><td>2,146</td><td>2,146</td><td>100%</td><td class="l">Zero-shot only</td><td class="l wrap">Normalize by 640×480 reference, not JPEG size</td></tr>
+    </table>
+    <div style="display:flex;gap:80px">
+      <div style="flex:1">
+        <div class="h3">ChildPlay reconstruction <span>· Zenodo 8252535</span></div>
+        <table class="t small">
+          <tr><th>Split</th><th>Videos recovered</th></tr>
+          <tr><td>Test</td><td>21 / 21</td></tr>
+          <tr><td>Val</td><td>6 / 6</td></tr>
+          <tr><td>Train</td><td>64 / 68</td></tr>
+        </table>
+        <p class="note" style="margin-top:10px">Dropped classes: gaze_shift, inside_occluded, inside_uncertain, eyes_closed.</p>
+      </div>
+      <div style="flex:1.3">
+        <div class="h3">GOO-Real coordinate quirk</div>
+        <p class="txt">Annotations live in a 640×480 reference space, but the JPEGs are high resolution (for example 1920×1080). Dividing by the JPEG size puts every target in the wrong place, so we divide by 640×480.</p>
+        <p class="note">GazeFollow train: 125,557 heads. Test totals across the four sets: 61,555 heads.</p>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">1:00. Mention the in-frame rates: they set the In/Out AP floor. ChildPlay: 4 train videos were deleted from YouTube, so our ChildPlay fine-tune has slightly less data than the paper's. GOO-Real quirk: a silent bug if missed.</aside>
+</section>
+
+<!-- 6 Metrics -->
+<section class="slide">
+  <h1>Evaluation metrics</h1>
+  <div class="lede">We follow the paper's evaluation protocol. On GazeFollow, a heatmap that ignores the head box already gets about 0.93 AUC, so L2 separates models more clearly.</div>
+  <div class="body" style="flex-direction:column">
+    <table class="t">
+      <tr><th>Metric</th><th class="l">Datasets</th><th class="l">Definition</th></tr>
+      <tr><td>ROC AUC</td><td class="l">GazeFollow</td><td class="l wrap">Heatmap bilinearly upsampled to H×W; positives are the ~10 annotator pixels; ROC over all pixels</td></tr>
+      <tr><td>Avg L2 / Min L2</td><td class="l">GazeFollow</td><td class="l wrap">Distance in [0, 1] coordinates from the 64×64 argmax to the mean annotator point / to the nearest annotator</td></tr>
+      <tr><td>ROC AUC</td><td class="l">VAT, ChildPlay, GOO-Real</td><td class="l wrap">On the 64×64 grid; positive region is a ±3σ (~19×19) box around the single GT point</td></tr>
+      <tr><td>L2</td><td class="l">VAT, ChildPlay, GOO-Real</td><td class="l wrap">Distance in [0, 1] coordinates, in-frame heads only</td></tr>
+      <tr><td>In/Out AP</td><td class="l">VAT, ChildPlay</td><td class="l wrap">Average precision over all heads. Base rates: 65% in-frame (VAT), 94% (ChildPlay)</td></tr>
+    </table>
+  </div>
+  <aside class="notes">0:45. Two points. GazeFollow AUC saturates because background pixels are easy negatives, so watch L2. In/Out AP has a high floor on ChildPlay because 94% of heads are in-frame.</aside>
+</section>
+
+<!-- 7 GazeFollow reproduction -->
+<section class="slide">
+  <h1>GazeFollow reproduction</h1>
+  <div class="lede">Gate 1: official weights loaded into our code. Gate 2: decoder retrained by us. Test set: 4,782 heads.</div>
+  <div class="body">
+    <div class="col" style="flex:1.45">
+      <table class="t">
+        <tr><th></th><th>AUC ↑</th><th>Avg L2 ↓</th><th>Min L2 ↓</th><th>Trainable</th><th>Train time</th></tr>
+        <tr class="grp"><td colspan="6">DINOv2 ViT-B/14</td></tr>
+        <tr><td class="m">Published</td><td>0.956</td><td>0.104</td><td>0.045</td><td class="m">–</td><td class="m">–</td></tr>
+        <tr><td>Official weights, our code (Gate 1)</td><td>0.9561</td><td>0.1040</td><td>0.0454</td><td>2.83M</td><td class="m">–</td></tr>
+        <tr class="ours"><td>Retrained by us (Gate 2)</td><td>0.9535</td><td>0.1128</td><td>0.0515</td><td>2.83M</td><td>14.26 h</td></tr>
+        <tr class="grp"><td colspan="6">DINOv2 ViT-L/14</td></tr>
+        <tr><td class="m">Published</td><td>0.958</td><td>0.099</td><td>0.041</td><td class="m">–</td><td class="m">–</td></tr>
+        <tr><td>Official weights, our code (Gate 1)</td><td>0.9584</td><td>0.0987</td><td>0.0413</td><td>2.89M</td><td class="m">–</td></tr>
+        <tr class="ours"><td>Retrained by us (Gate 2)</td><td>0.9565</td><td>0.1045</td><td>0.0456</td><td>2.89M</td><td>30.80 h</td></tr>
+      </table>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Gap to published</div>
+      <table class="t small">
+        <tr><th></th><th>Δ AUC</th><th>Δ Avg L2</th></tr>
+        <tr><td>Gate 1, ViT-B</td><td>+0.0001</td><td>0.0000</td></tr>
+        <tr><td>Gate 1, ViT-L</td><td>+0.0004</td><td>−0.0003</td></tr>
+        <tr class="ours"><td>Gate 2, ViT-B</td><td>−0.0025</td><td>+0.0088</td></tr>
+        <tr class="ours"><td>Gate 2, ViT-L</td><td>−0.0015</td><td>+0.0055</td></tr>
+      </table>
+      <p class="txt" style="margin-top:22px">Gate 1 is within 0.0004 of the published numbers. This checks our model code, preprocessing and metrics.</p>
+      <p class="txt">Gate 2 is within 0.0025 AUC of the published numbers. Gate 1 already checks the evaluation code, so the remaining L2 gap comes from training (2×T4, fp16).</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. Explain the two gates. Gate 1 isolates implementation errors from training errors: if official weights reproduce the paper in our code, any later gap is a training gap.</aside>
+</section>
+
+<!-- 8 VAT ChildPlay -->
+<section class="slide">
+  <h1>VideoAttentionTarget and ChildPlay</h1>
+  <div class="lede">Fine-tuned from our GazeFollow checkpoints. ChildPlay fine-tuning used 64 of the 68 training videos.</div>
+  <div class="body" style="gap:80px">
+    <div class="col" style="flex:1">
+      <div class="h3">VAT test <span>· 31,978 heads</span></div>
+      <table class="t">
+        <tr><th></th><th>AUC ↑</th><th>L2 ↓</th><th>AP ↑</th></tr>
+        <tr class="grp"><td colspan="4">ViT-B + In/Out</td></tr>
+        <tr><td class="m">Published</td><td>0.933</td><td>0.107</td><td>0.897</td></tr>
+        <tr><td>Official (Gate 1)</td><td>0.9325</td><td>0.1076</td><td>0.8972</td></tr>
+        <tr class="ours"><td>Fine-tuned by us</td><td>0.9302</td><td>0.1116</td><td>0.8836</td></tr>
+        <tr class="grp"><td colspan="4">ViT-L + In/Out</td></tr>
+        <tr><td class="m">Published</td><td>0.937</td><td>0.103</td><td>0.903</td></tr>
+        <tr><td>Official (Gate 1)</td><td>0.9372</td><td>0.1035</td><td>0.9011</td></tr>
+        <tr class="ours"><td>Fine-tuned by us</td><td><b>0.9376</b></td><td><b>0.1019</b></td><td>0.8999</td></tr>
+      </table>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">ChildPlay test <span>· 22,649 heads</span></div>
+      <table class="t">
+        <tr><th></th><th>AUC ↑</th><th>L2 ↓</th><th>AP ↑</th></tr>
+        <tr class="grp"><td colspan="4">ViT-L</td></tr>
+        <tr><td class="m">Published, fine-tuned</td><td>0.951</td><td>0.101</td><td>0.994</td></tr>
+        <tr><td>Official, zero-shot</td><td>0.9505</td><td>0.1020</td><td class="m">–</td></tr>
+        <tr class="ours"><td>Fine-tuned by us</td><td>0.9466</td><td>0.1072</td><td>0.9943</td></tr>
+        <tr class="ours"><td>VAT model, zero-shot</td><td>0.9436</td><td>0.1126</td><td><b>0.9953</b></td></tr>
+        <tr class="grp"><td colspan="4">ViT-B</td></tr>
+        <tr class="ours"><td>Fine-tuned by us</td><td>0.9394</td><td>0.1098</td><td>0.9913</td></tr>
+      </table>
+      <p class="note" style="margin-top:16px">ChildPlay AP floor is high: 94% of heads are in-frame.</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. VAT ViT-L: 0.9376 / 0.1019 beats published 0.937 / 0.103. ChildPlay: our model trains on 64 of 68 videos. The VAT model transfers zero-shot to ChildPlay with the best In/Out AP.</aside>
+</section>
+
+<!-- 9 Backbones -->
+<section class="slide">
+  <h1>Backbone comparison on GazeFollow</h1>
+  <div class="lede">The same decoder and training recipe with six different frozen encoders, trained and tested on GazeFollow.</div>
+  <div class="body" style="flex-direction:column;gap:14px">
+    <div class="lg"><span><i style="background:var(--ours)"></i>DINOv2 (self-distillation)</span><span><i style="background:var(--alt)"></i>Other pretraining</span></div>
+    <div id="bbtable"></div>
+    <p class="note">Each row is a full 15-epoch decoder training run with the backbone frozen. Sorted by Avg L2.</p>
+  </div>
+  <aside class="notes">1:00. Read the L2 bars. The ordering is DINOv2 first by a large margin, then the language-supervised and reconstruction models clustered together. ViT-S beats CLIP-B with a quarter of the parameters.</aside>
+</section>
+
+<!-- 10 GOO-Real OOD -->
+<section class="slide">
+  <h1>Zero-shot transfer to GOO-Real retail shelves</h1>
+  <div class="lede">The models from the previous slide, trained on GazeFollow only and tested on GOO-Real without fine-tuning.</div>
+  <div class="body" style="gap:60px">
+    <div class="col" style="flex:0 0 560px">
+      <figure>
+        <img src="img/gooreal_shelf.jpg" style="width:560px;display:block;border-radius:4px" alt="GOO-Real shopper in front of grocery shelves">
+        <figcaption>GOO-Real testdense: one shopper in front of grocery shelves.</figcaption>
+      </figure>
+      <table class="t small" style="margin-top:26px">
+        <tr><th>Published Table 5</th><th>AUC</th><th>L2</th></tr>
+        <tr><td>ViT-B</td><td>0.901</td><td>0.174</td></tr>
+        <tr><td>ViT-L</td><td>0.898</td><td>0.175</td></tr>
+        <tr><td>Official weights, ViT-B / ViT-L</td><td>0.8970</td><td>0.1735 / 0.1738</td></tr>
+      </table>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="lg"><span><i style="background:var(--ours)"></i>DINOv2</span><span><i style="background:var(--alt)"></i>Other pretraining</span></div>
+      <div id="gootable"></div>
+      <p class="note" style="margin-top:14px">All rows retrained by us on GazeFollow. Our ViT-L: 0.9055 AUC / 0.1648 L2 (published: 0.898 / 0.175).</p>
+    </div>
+  </div>
+  <aside class="notes">1:15. The drop column is the argument. DINOv2 drops 5–9 points, the other three drop 12–14. The shelf has no single salient object, so a backbone that relies on semantic saliency loses most. MAE's pixel reconstruction keeps more spatial detail and overtakes CLIP and SigLIP here even though it was last on GazeFollow L2.</aside>
+</section>
+
+<!-- 11 Ablations -->
+<section class="slide">
+  <h1>Decoder depth and head-prompt ablations</h1>
+  <div class="lede">Left: number of decoder layers. Right: head box removed or swapped at test time, and a model trained without a head box.</div>
+  <div class="body" style="gap:90px">
+    <div class="col" style="flex:1">
+      <div class="h3">Decoder depth <span>· DINOv2 ViT-B/14, GazeFollow Avg L2 ↓</span></div>
+      <div id="depth"></div>
+      <p class="note" style="margin-top:12px">AUC: 0.9519, 0.9541, 0.9535, 0.9495. The paper uses 3 layers.</p>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Head prompt <span>· retrained ViT-B/14, GazeFollow Avg L2 ↓</span></div>
+      <div id="prompt"></div>
+      <p class="note" style="margin-top:12px">Official ViT-B weights: prompt dropped 0.1696, boxes swapped 0.1823.</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. Left: 2 layers is marginally best at fewer params. Right: the no-prompt model (trained without a prompt) is a saliency model; it still gets 0.934 AUC but L2 is 50% worse. Dropping the prompt at test time on a prompted model is worse still. Swapping boxes between people is the worst case.</aside>
+</section>
+
+<!-- 12 Robustness -->
+<section class="slide">
+  <h1>Robustness to head-box jitter and head size</h1>
+  <div class="lede">Left: random noise added to the head box at test time (training used ±20%). Right: error grouped by head size.</div>
+  <div class="body" style="gap:90px">
+    <div class="col" style="flex:1.05">
+      <div class="h3">Uniform box jitter <span>· GazeFollow Avg L2 ↓</span></div>
+      <div id="jitter"></div>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Head area <span>· retrained ViT-B/14, GazeFollow Avg L2 ↓</span></div>
+      <div id="headsize"></div>
+      <p class="txt" style="margin-top:16px">Heads under 1% of image area make up 34% of GazeFollow. Against heads over 8%: AUC 0.9405 vs 0.9664, Avg L2 0.1309 vs 0.0932.</p>
+      <p class="note">Empty 32×32 head masks are rare: 0–12 heads per dataset out of 61,555.</p>
+    </div>
+  </div>
+  <aside class="notes">0:45. Left: flat until 0.25, small rise at 0.5. This means a real face detector is good enough. Right: L2 falls steadily with head size. The 448 input downsamples a small face to a few patches, so eye detail is lost.</aside>
+</section>
+
+<!-- 15 Saliency capture -->
+<section class="slide">
+  <h1>Running the model without the head prompt</h1>
+  <div class="lede">We ran each model with no head box, so it predicts a point from the scene alone. We then split test targets into those within 0.25 of that point and those farther away.</div>
+  <div class="body" style="gap:80px">
+    <div class="col" style="flex:1.5">
+      <div class="h3">AUC with the head prompt, by target location ↑</div>
+      <div id="salient"></div>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Targets away from that spot <span>· retrained ViT-B/14</span></div>
+      <div id="salshare"></div>
+      <p class="txt" style="margin-top:24px">What we learned: part of the prediction comes from the scene, not from the person. When the person looks somewhere else, accuracy drops.</p>
+      <p class="note">Each model gets its own no-prompt spot, so the split differs per model (CLIP: 51.6% away).</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. GazeFollow ViT-B loses 4.3 points on targets away from the no-prompt spot, GOO-Real ViT-B loses 12.2, CLIP loses 21.6. Nearly half of GOO-Real targets are away from it. This leads to the next slide: subtract the no-prompt output.</aside>
+</section>
+
+<!-- 16 PCD method -->
+<section class="slide">
+  <h1>Prompt-contrastive gaze decoding (PCD)</h1>
+  <div class="lede">The decoder runs twice: once with the head box and once without. We subtract the second output from the first, scaled by γ. No retraining.</div>
+  <div class="body" style="gap:70px">
+    <div class="col" style="flex:1">
+      <div class="eqbox" style="margin-top:6px">
+        <div class="eq"><i>z</i><sub style="font-size:.55em">PCD</sub> = <i>z</i>(<i>I</i>, <i>b</i>) + γ · [ <i>z</i>(<i>I</i>, <i>b</i>) − <i>z</i>(<i>I</i>, ∅) ]</div>
+      </div>
+      <div id="pcddiag"></div>
+      <p class="note" style="margin-top:10px">The frozen ViT features are reused. Only the decoder runs twice.</p>
+    </div>
+    <div class="col" style="flex:1.05">
+      <div class="h3">Effect of γ <span>· retrained ViT-B/14 on GOO-Real, AUC ↑</span></div>
+      <div id="gamma"></div>
+    </div>
+  </div>
+  <aside class="notes">1:15. z(I, empty) is what the decoder predicts with no person: scene saliency. The difference term is the person-specific part, and gamma amplifies it. Non-salient AUC keeps rising with gamma; overall AUC peaks at 1.5, which we fix for all models.</aside>
+</section>
+
+<!-- 17 PCD results -->
+<section class="slide">
+  <h1>PCD results on GOO-Real</h1>
+  <div class="lede">γ = 1.5 for all models. Latency measured on an RTX 3070.</div>
+  <div class="body" style="gap:70px">
+    <div class="col" style="flex:1.45">
+      <table class="t">
+        <tr><th></th><th>AUC ↑</th><th>L2 ↓</th><th>AUC, targets away</th></tr>
+        <tr class="ours"><td>Retrained ViT-B/14</td><td>0.8910 → <b>0.9035</b></td><td>0.1850 → <b>0.1701</b></td><td>+3.26</td></tr>
+        <tr class="ours"><td>Retrained ViT-L/14</td><td>0.9055 → <b>0.9134</b></td><td>0.1645 → <b>0.1569</b></td><td>+3.11</td></tr>
+        <tr class="ours"><td>CLIP ViT-B/16</td><td>0.7900 → 0.8066</td><td>0.2597 → 0.2471</td><td>+3.92</td></tr>
+        <tr><td>Official ViT-B/14 (control)</td><td>0.8970 → 0.8945</td><td>0.1732 → 0.1804</td><td>−0.28</td></tr>
+        <tr><td class="m">Published Table 5, ViT-B / ViT-L</td><td class="m">0.901 / 0.898</td><td class="m">0.174 / 0.175</td><td class="m">–</td></tr>
+      </table>
+      <p class="txt" style="margin-top:22px">On the official weights, the no-head-box prediction is already within 0.25 of the target in 77.9% of frames. Subtracting it removes part of the correct answer, so PCD does not help there.</p>
+      <p class="note">Separately, averaging the heatmap in a small radius (r = 5) around the peak instead of taking the single argmax: GazeFollow ViT-B Avg L2 0.1127 → 0.1092, Min L2 0.0514 → 0.0495.</p>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Latency at N = 1 <span>· RTX 3070, bf16, ms ↓</span></div>
+      <div id="pcdlat"></div>
+    </div>
+  </div>
+  <aside class="notes">1:00. ViT-L with PCD: +1.54 AUC and −10.3% L2 against published. Cost +1.9 ms on ViT-B (+8.8%), against about +100% for flip test-time augmentation. The control row is honest: on official weights, PCD slightly hurts, and the 77.9% figure explains it.</aside>
+</section>
+
+<!-- 18 Uncertainty -->
+<section class="slide">
+  <h1>Detecting wrong predictions from the heatmap</h1>
+  <div class="lede">Spatial variance of the predicted heatmap (<i>u</i><sub>var</sub>) used as a score for wrong predictions (L2 > 0.25), compared with the heatmap peak value.</div>
+  <div class="body" style="gap:80px">
+    <div class="col" style="flex:1.5">
+      <div class="h3">AUROC for detecting L2 > 0.25 ↑ <span>· ViT-B/14 per dataset</span></div>
+      <div id="errdet"></div>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Wrong In/Out calls <span>· binary In/Out entropy</span></div>
+      <table class="t">
+        <tr><th></th><th>AUROC ↑</th><th>Mistakes</th></tr>
+        <tr><td>ChildPlay</td><td>0.8917</td><td>1,079 / 22,649</td></tr>
+        <tr><td>VAT</td><td>0.6723</td><td>7,307 / 31,978</td></tr>
+      </table>
+      <p class="txt" style="margin-top:28px">We use <i>u</i><sub>var</sub> on the next slide to decide how much to trust each video frame.</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. u_var is cheap: computed from the heatmap we already have. Gain over peak confidence ranges from +2.5 (ChildPlay) to +8.3 (GazeFollow) AUROC points. GOO-Real is hardest at 0.69 because errors there are confident saliency captures.</aside>
+</section>
+
+<!-- 19 UWTF method -->
+<section class="slide">
+  <h1>Smoothing predictions over video frames (UWTF)</h1>
+  <div class="lede">We average each person's heatmap over nearby frames. Frames with a more spread-out heatmap get less weight.</div>
+  <div class="body" style="gap:70px">
+    <div class="col" style="flex:1">
+      <div class="eqbox">
+        <div class="eq s"><i>z̃</i><sub style="font-size:.6em">t</sub> = Σ<sub style="font-size:.6em">s∈𝒲(t)</sub> <i>w</i><sub style="font-size:.6em">s</sub> <i>z</i><sub style="font-size:.6em">s</sub> / Σ<sub style="font-size:.6em">s∈𝒲(t)</sub> <i>w</i><sub style="font-size:.6em">s</sub> ,&nbsp;&nbsp; <i>w</i><sub style="font-size:.6em">s</sub> = exp(−β · <i>u</i><sub style="font-size:.6em">var,s</sub>)</div>
+      </div>
+      <ul class="pl">
+        <li><b>Tracking:</b> greedy IoU matching online. No oracle identities.</li>
+        <li><b>Gaps:</b> a track resets after more than 5 missing frames.</li>
+        <li><b>Causal mode:</b> past frames only, for live webcam.</li>
+        <li><b>Window mode:</b> centered window, for recorded video.</li>
+        <li><b>In/Out:</b> plain average, so real In↔Out changes are not delayed.</li>
+      </ul>
+    </div>
+    <div class="col" style="flex:1">
+      <div class="h3">Fusion windows for frame <i>t</i></div>
+      <div id="uwtfdiag"></div>
+    </div>
+  </div>
+  <aside class="notes">1:00. Weighted average of logits, weight from u_var. A confident frame dominates; a blurry or occluded frame contributes little. Causal mode is what runs in the webcam tab.</aside>
+</section>
+
+<!-- 20 UWTF results -->
+<section class="slide">
+  <h1>Smoothing results on video</h1>
+  <div class="lede">ViT-B/14 models on the VAT and ChildPlay test sets, before and after smoothing.</div>
+  <div class="body" style="gap:70px">
+    <div class="col" style="flex:1">
+      <div class="lg"><span><i style="background:var(--ref)"></i>Raw per-frame</span><span><i style="background:var(--c3)"></i>Causal UWTF</span><span><i style="background:var(--ours)"></i>Window UWTF</span></div>
+      <div class="h3" style="margin-top:6px">Movement of the predicted point between frames ↓</div>
+      <div id="jit"></div>
+      <div class="h3" style="margin-top:18px">In/Out flip rate ↓</div>
+      <div id="flip"></div>
+    </div>
+    <div class="col" style="flex:1.05">
+      <table class="t">
+        <tr><th></th><th>Raw</th><th>UWTF</th></tr>
+        <tr class="grp"><td colspan="3">ChildPlay · 385 tracks · W = 11</td></tr>
+        <tr><td>AUC ↑</td><td>0.9394</td><td><b>0.9413</b></td></tr>
+        <tr><td>L2 ↓</td><td>0.1096</td><td><b>0.1065</b></td></tr>
+        <tr><td>L2, causal mode ↓</td><td>0.1096</td><td>0.1083</td></tr>
+        <tr class="grp"><td colspan="3">VAT · 298 tracks · W = 5</td></tr>
+        <tr><td>L2 ↓</td><td>0.1114</td><td><b>0.1096</b></td></tr>
+        <tr><td>In/Out AP ↑ <span class="m">(uniform)</span></td><td>0.8847</td><td><b>0.8910</b></td></tr>
+      </table>
+      <p class="note" style="margin-top:16px">Jitter: mean frame-to-frame movement of the predicted point on a track, [0, 1] units. Flip rate: share of consecutive frames whose In/Out call changes. ViT-B/14 models.</p>
+    </div>
+  </div>
+  <aside class="notes">1:00. Smoother and more accurate at the same time, which a plain moving average does not give. Causal mode alone halves ChildPlay jitter (−49.2%) with zero future frames.</aside>
+</section>
+
+</div>
+<div id="notes"></div>
+
+<script>
+const C={ours:'#257de0',alt:'#f47230',ref:'#a3a9b3',c3:'#00a58a',ink:'#16181d',ink2:'#4f5562',ink3:'#878d99',line:'#e3e5ea',frozen:'#eef0f3'};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const svg=(w,h,inner)=>`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${inner}</svg>`;
+const T=(x,y,s,o={})=>`<text x="${x}" y="${y}" font-size="${o.fs||20}" fill="${o.c||C.ink2}" text-anchor="${o.a||'start'}" font-weight="${o.w||400}" ${o.extra||''}>${s}</text>`;
+function barPath(x0,y,w,h){const r=Math.min(4,w/2,h/2);return `M${x0},${y}h${w-r}a${r},${r} 0 0 1 ${r},${r}v${h-2*r}a${r},${r} 0 0 1 ${-r},${r}h${-(w-r)}z`;}
+
+/* Horizontal grouped bars. groups:[{label,sub,items:[{v,c,name}],right}] */
+function hgroup(o){
+  const W=o.w, LW=o.labelW??300, RW=o.rightW??0, bh=o.barH??26, g=o.gap??6, gg=o.groupGap??22;
+  const plotW=W-LW-RW-110, sx=v=>LW+v/o.max*plotW;
+  let y=6,s='';
+  for(const gr of o.groups){
+    const n=gr.items.length, gh=n*bh+(n-1)*g, cy=y+gh/2;
+    if(gr.sub){s+=T(0,cy-4,esc(gr.label),{fs:o.fs||21,c:C.ink});s+=T(0,cy+20,esc(gr.sub),{fs:17,c:C.ink3});}
+    else s+=T(0,cy+7,esc(gr.label),{fs:o.fs||21,c:C.ink});
+    gr.items.forEach((it,i)=>{
+      const by=y+i*(bh+g), w=Math.max(2,sx(it.v)-LW);
+      s+=`<path d="${barPath(LW,by,w,bh)}" fill="${it.c}"><title>${esc(gr.label)}${it.name?' · '+esc(it.name):''}: ${o.fmt(it.v)}</title></path>`;
+      s+=T(LW+w+10,by+bh/2+7,o.fmt(it.v)+(it.tail?`<tspan fill="${C.ink2}" font-size="18">  ${esc(it.tail)}</tspan>`:''),{fs:19,c:C.ink});
+    });
+    if(gr.right) s+=T(W,cy+7,esc(gr.right),{a:'end',fs:21,c:C.ink,w:650});
+    y+=gh+gg;
+  }
+  const H=y-gg+8;
+  s+=`<line x1="${LW}" x2="${LW}" y1="0" y2="${H}" stroke="${C.ink3}" stroke-width="1.5"/>`;
+  for(const r of (o.refs||[])){const x=sx(r.v);s+=`<line x1="${x}" x2="${x}" y1="0" y2="${H}" stroke="${C.ink2}" stroke-width="1.5" stroke-dasharray="6 4"/>`+T(x+6,H+20,esc(r.label),{fs:16,c:C.ink2});}
+  return svg(W,H+(o.refs?28:0),s);
+}
+
+/* Line chart */
+function lineChart(o){
+  const W=o.w,H=o.h,m={l:o.ml??80,r:o.mr??210,t:20,b:66};
+  const fx=o.x.log2?(v=>Math.log2(v)):(v=>v);
+  const x0=fx(o.x.min),x1=fx(o.x.max);
+  const sx=v=>m.l+(fx(v)-x0)/(x1-x0)*(W-m.l-m.r), sy=v=>H-m.b-(v-o.y.min)/(o.y.max-o.y.min)*(H-m.t-m.b);
+  let s='';
+  for(const t of o.y.ticks){s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="${C.line}" stroke-width="1"/>`+T(m.l-12,sy(t)+6,o.y.fmt(t),{a:'end',fs:17,c:C.ink3});}
+  for(const t of o.x.ticks){s+=T(sx(t),H-m.b+30,o.x.fmt?o.x.fmt(t):t,{a:'middle',fs:17,c:C.ink3});}
+  s+=T((m.l+W-m.r)/2,H-8,esc(o.x.label),{a:'middle',fs:18,c:C.ink2});
+  for(const r of (o.refsX||[])){const x=sx(r.v);s+=`<line x1="${x}" x2="${x}" y1="${m.t}" y2="${H-m.b}" stroke="${C.ink2}" stroke-width="1.5" stroke-dasharray="6 4"/>`+T(x+8,m.t+14,esc(r.label),{fs:16,c:C.ink2});}
+  for(const r of (o.refsY||[])){const y=sy(r.v);s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="${C.ink2}" stroke-width="1.5" stroke-dasharray="6 4"/>`+T(m.l+10,y-9,esc(r.label),{fs:16,c:C.ink2});}
+  const ends=[];
+  for(const se of o.series){
+    const d=se.pts.map((p,i)=>(i?'L':'M')+sx(p[0])+','+sy(p[1])).join('');
+    s+=`<path d="${d}" fill="none" stroke="${se.c}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+    for(const p of se.pts) s+=`<circle cx="${sx(p[0])}" cy="${sy(p[1])}" r="6" fill="${se.c}" stroke="#fff" stroke-width="2.5"><title>${esc(se.name)} · ${o.x.fmt?o.x.fmt(p[0]):p[0]}: ${o.y.vfmt(p[1])}</title></circle>`;
+    const last=se.pts[se.pts.length-1]; ends.push({y:sy(last[1]),se,last});
+  }
+  ends.sort((a,b)=>a.y-b.y);
+  for(let i=1;i<ends.length;i++) if(ends[i].y-ends[i-1].y<44) ends[i].y=ends[i-1].y+44;
+  for(const e of ends){s+=T(W-m.r+16,o.noEndVal?e.y+6:e.y-2,esc(e.se.name),{fs:18,c:C.ink});if(!o.noEndVal)s+=T(W-m.r+16,e.y+20,o.y.vfmt(e.last[1]),{fs:17,c:C.ink2});}
+  return svg(W,H,s);
+}
+
+/* Dumbbell: rows [{label,sub,a,b}] */
+function dumbbell(o){
+  const W=o.w,LW=o.labelW??330,RW=o.rightW??110,rh=o.rowH??78,top=52;
+  const sx=v=>LW+(v-o.min)/(o.max-o.min)*(W-LW-RW-30);
+  let s='';
+  s+=`<circle cx="${LW+8}" cy="16" r="8" fill="${o.ca}"/>`+T(LW+24,22,esc(o.na),{fs:18});
+  const off=LW+60+o.na.length*10;
+  s+=`<circle cx="${off}" cy="16" r="8" fill="${o.cb}"/>`+T(off+16,22,esc(o.nb),{fs:18});
+  const H=top+o.rows.length*rh+40;
+  for(const t of o.ticks){const x=sx(t);s+=`<line x1="${x}" x2="${x}" y1="${top-8}" y2="${H-40}" stroke="${C.line}"/>`+T(x,H-12,o.fmt(t),{a:'middle',fs:17,c:C.ink3});}
+  o.rows.forEach((r,i)=>{
+    const cy=top+i*rh+rh/2, xa=sx(r.a), xb=sx(r.b);
+    if(r.sub){s+=T(0,cy-3,esc(r.label),{fs:21,c:C.ink});s+=T(0,cy+21,esc(r.sub),{fs:16,c:C.ink3});}else s+=T(0,cy+7,esc(r.label),{fs:21,c:C.ink});
+    s+=`<line x1="${xa}" x2="${xb}" y1="${cy}" y2="${cy}" stroke="#cfd3da" stroke-width="5" stroke-linecap="round"/>`;
+    const lo=Math.min(xa,xb),hi=Math.max(xa,xb), aLeft=xa<=xb;
+    s+=`<circle cx="${xa}" cy="${cy}" r="9" fill="${o.ca}" stroke="#fff" stroke-width="2.5"><title>${esc(r.label)} · ${esc(o.na)}: ${o.fmt4(r.a)}</title></circle>`;
+    s+=`<circle cx="${xb}" cy="${cy}" r="9" fill="${o.cb}" stroke="#fff" stroke-width="2.5"><title>${esc(r.label)} · ${esc(o.nb)}: ${o.fmt4(r.b)}</title></circle>`;
+    s+=T(lo-16,cy+6,o.fmt4(aLeft?r.a:r.b),{a:'end',fs:17,c:C.ink2});
+    s+=T(hi+16,cy+6,o.fmt4(aLeft?r.b:r.a),{fs:17,c:C.ink2});
+    s+=T(W,cy+7,o.diff(r),{a:'end',fs:21,c:C.ink,w:650});
+  });
+  return svg(W,H,s);
+}
+
+/* Table with inline bar column */
+function barTable(head,rows,barIdx,max,fmt,tw=340){
+  let h='<table class="t"><tr>'+head.map((x,i)=>`<th${i===barIdx?' class="l"':''}>${x}</th>`).join('')+'</tr>';
+  for(const r of rows){
+    h+=`<tr${r.ours?' class="ours"':''}>`;
+    r.cells.forEach((c,i)=>{
+      if(i===barIdx) h+=`<td class="l"><div class="bt"><div class="tr" style="width:${tw}px"><i style="width:${r.bar/max*100}%;background:${r.c}"></i></div><span>${fmt(r.bar)}</span></div></td>`;
+      h+=`<td${i===0?'':''}>${c}</td>`;
+    });
+    if(barIdx>=r.cells.length) h+=`<td class="l"><div class="bt"><div class="tr" style="width:${tw}px"><i style="width:${r.bar/max*100}%;background:${r.c}"></i></div><span>${fmt(r.bar)}</span></div></td>`;
+    h+='</tr>';
+  }
+  return h+'</table>';
+}
+const $=id=>document.getElementById(id);
+const f4=v=>v.toFixed(4), f3=v=>v.toFixed(3);
+
+/* ---------- Slide 3: architecture ---------- */
+(function(){
+  const W=1728,H=330; let s=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" fill="${C.ink3}"/></marker></defs>`;
+  const box=(x,y,w,h,title,lines,kind)=>{
+    const fr=kind==='frozen', io=kind==='plain';
+    let r=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fr?C.frozen:'#fff'}" stroke="${fr?'#c6cad2':io?'#c6cad2':C.ours}" stroke-width="${fr||io?1.5:2.5}"/>`;
+    r+=T(x+18,y+36,title,{fs:22,c:C.ink,w:650});
+    lines.forEach((l,i)=>r+=T(x+18,y+68+i*26,l,{fs:18,c:C.ink2}));
+    return r;
+  };
+  const arrow=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${C.ink3}" stroke-width="2" marker-end="url(#ah)"/>`;
+  const y=30,h=200,cy=y+h/2;
+  s+=box(0,y,200,h,'RGB image',['448 × 448','normalized','head boxes b₁…b_N'],'plain');
+  s+=arrow(204,cy,246,cy);
+  s+=box(250,y,250,h,'DINOv2 ViT',['frozen','one pass per image','ViT-B/14: 86.6M','ViT-L/14: 304.4M'],'frozen');
+  s+=arrow(504,cy,546,cy);
+  s+=box(550,y,270,h,'Projection',['1×1 conv → d = 256','+ 2D sin-cos PE','32×32 tokens','(28×28 for patch 16)'],'t');
+  s+=arrow(824,cy,866,cy);
+  s+=box(870,y,290,h,'Head prompt',['+ h_tok on cells in M_i','prepend u_tok (In/Out)','one token set per person'],'t');
+  // mini grid with head mask
+  for(let r=0;r<4;r++)for(let c=0;c<8;c++){const on=(r>=1&&r<=2&&c>=5&&c<=6);s+=`<rect x="${1068+c*10}" y="${y+150+r*10}" width="9" height="9" fill="${on?C.ours:'#dfe2e7'}"/>`;}
+  s+=T(1062,y+174,'M_i',{fs:15,c:C.ink3,a:'end'});
+  s+=arrow(1164,cy,1206,cy);
+  s+=box(1210,y,262,h,'Decoder',['3 × Pre-LN Transformer','8 heads, MLP ratio 4','stochastic depth 0.1','no final LayerNorm'],'t');
+  s+=arrow(1476,cy-20,1516,y+50);
+  s+=arrow(1476,cy+20,1516,y+h-50);
+  s+=box(1520,y-10,208,105,'Heatmap head',['ConvT 2×2 + 1×1','→ 64×64 logits'],'t');
+  s+=box(1520,y+h-95,208,105,'In/Out head',['2-layer MLP on u_tok','→ In/Out logit'],'t');
+  // brackets
+  const br=(x1,x2,label,c)=>`<path d="M${x1},262 v12 H${x2} v-12" fill="none" stroke="${c}" stroke-width="2"/>`+T((x1+x2)/2,304,label,{a:'middle',fs:19,c:C.ink2});
+  s+=br(250,500,'frozen, no gradients','#b5bac3');
+  s+=br(550,1728,'trained: 2.83M parameters (ViT-B/14), 2.89M (ViT-L/14)',C.ours);
+  $('arch').innerHTML=svg(W,H,s);
+})();
+/* params bars */
+(function(){
+  const W=900,max=307.26,pw=560,LW=150; let s='';
+  const rows=[['ViT-B/14',86.58,2.83,'3.16%'],['ViT-L/14',304.37,2.89,'0.94%']];
+  rows.forEach((r,i)=>{
+    const y=8+i*62, wf=r[1]/max*pw, wt=Math.max(4,r[2]/max*pw);
+    s+=T(0,y+24,r[0],{fs:21,c:C.ink});
+    s+=`<rect x="${LW}" y="${y}" width="${wf}" height="34" fill="#dfe2e7"><title>${r[0]} frozen: ${r[1]}M</title></rect>`;
+    s+=`<path d="${barPath(LW+wf+2,y,wt,34)}" fill="${C.ours}"><title>${r[0]} trained: ${r[2]}M</title></path>`;
+    s+=T(LW+wf+wt+14,y+24,`${r[3]} trained`,{fs:19,c:C.ink});
+  });
+  s+=T(LW,138,'bar length = total parameters; blue = trained share',{fs:16,c:C.ink3});
+  $('params').innerHTML=svg(W,146,s);
+})();
+
+/* ---------- Slide 9: backbone table ---------- */
+(function(){
+  const D=C.ours,O=C.alt;
+  const rows=[
+    ['DINOv2 ViT-L/14','0.9565',0.1045,'0.0456','30.80 h',D,1],
+    ['DINOv2 ViT-B/14','0.9535',0.1128,'0.0515','14.26 h',D,1],
+    ['DINOv2 ViT-S/14 <span class="m">(22M)</span>','0.9492',0.1212,'0.0579','10.14 h',D,1],
+    ['CLIP ViT-B/16','0.9325',0.1472,'0.0812','12.27 h',O,0],
+    ['SigLIP ViT-B/16','0.9309',0.1485,'0.0836','12.85 h',O,0],
+    ['MAE ViT-B/16','0.9314',0.1569,'0.0889','10.54 h',O,0]];
+  $('bbtable').innerHTML=barTable(['Backbone','AUC ↑','Avg L2 ↓','Min L2 ↓','Train time'],
+    rows.map(r=>({cells:[r[0],r[1],r[3],r[4]],bar:r[2],c:r[5]})),2,0.16,f4,620);
+})();
+/* ---------- Slide 10: GOO table ---------- */
+(function(){
+  const D=C.ours,O=C.alt;
+  const rows=[
+    ['DINOv2 ViT-L/14',0.9565,0.9055,'0.1648',D],
+    ['DINOv2 ViT-B/14',0.9535,0.8910,'0.1851',D],
+    ['DINOv2 ViT-S/14',0.9492,0.8630,'0.2049',D],
+    ['MAE ViT-B/16',0.9314,0.8114,'0.2352',O],
+    ['SigLIP ViT-B/16',0.9309,0.7958,'0.2444',O],
+    ['CLIP ViT-B/16',0.9325,0.7897,'0.2597',O]];
+  $('gootable').innerHTML=barTable(['Backbone','GazeFollow AUC','GOO-Real AUC ↑','GOO-Real L2 ↓','AUC drop, points ↓'],
+    rows.map(r=>({cells:[r[0],r[1].toFixed(4),r[2].toFixed(4),r[3]],bar:(r[1]-r[2])*100,c:r[4]})),4,16,v=>v.toFixed(2));
+})();
+
+/* ---------- Slide 11 ---------- */
+$('depth').innerHTML=hgroup({w:760,labelW:170,max:0.21,fmt:f4,barH:50,groupGap:34,
+  groups:[{label:'1 layer',sub:'1.25M',items:[{v:0.1160,c:C.ref}]},{label:'2 layers',sub:'2.04M',items:[{v:0.1101,c:C.ours}]},{label:'3 layers',sub:'2.83M · default',items:[{v:0.1128,c:C.ref}]},{label:'4 layers',sub:'3.62M',items:[{v:0.1235,c:C.ref}]}]});
+$('prompt').innerHTML=hgroup({w:780,labelW:300,max:0.21,fmt:f4,barH:50,groupGap:34,
+  groups:[{label:'Full head prompt',items:[{v:0.1128,c:C.ours}]},{label:'Trained without prompt',items:[{v:0.1691,c:C.ref,tail:'+50%'}]},{label:'Prompt dropped at test',items:[{v:0.1898,c:C.alt,tail:'+68%'}]},{label:'Boxes swapped across people',items:[{v:0.2006,c:C.alt,tail:'+78%'}]}]});
+
+/* ---------- Slide 12 ---------- */
+$('jitter').innerHTML=lineChart({w:860,h:520,mr:220,
+  x:{min:0,max:0.5,ticks:[0,0.1,0.25,0.5],fmt:v=>v===0?'0':v+'×',label:'Uniform jitter, fraction of box size'},
+  y:{min:0.09,max:0.13,ticks:[0.09,0.10,0.11,0.12,0.13],fmt:v=>v.toFixed(2),vfmt:f4},
+  refsX:[{v:0.2,label:'training jitter ±20%'}],
+  series:[
+    {name:'Retrained ViT-B',c:C.alt,pts:[[0,0.1128],[0.1,0.1130],[0.25,0.1147],[0.5,0.1237]]},
+    {name:'Official ViT-B',c:C.ours,pts:[[0,0.1040],[0.1,0.1039],[0.25,0.1038],[0.5,0.1090]]},
+    {name:'Official ViT-L',c:C.c3,pts:[[0,0.0987],[0.1,0.0990],[0.25,0.0991],[0.5,0.1042]]}]});
+$('headsize').innerHTML=hgroup({w:780,labelW:220,max:0.16,fmt:f4,barH:44,groupGap:24,
+  groups:[{label:'< 1% of image',sub:'1,627 heads · AUC 0.9405',items:[{v:0.1309,c:C.alt}]},{label:'1–3%',sub:'1,869 · AUC 0.9574',items:[{v:0.1096,c:C.ref}]},{label:'3–8%',sub:'964 · AUC 0.9634',items:[{v:0.0946,c:C.ref}]},{label:'> 8%',sub:'322 · AUC 0.9664',items:[{v:0.0932,c:C.ref}]}]});
+
+/* ---------- Slide 15 ---------- */
+$('salient').innerHTML=dumbbell({w:1000,labelW:330,min:0.65,max:1.0,ticks:[0.7,0.8,0.9,1.0],fmt:v=>v.toFixed(1),fmt4:f4,
+  ca:C.alt,cb:C.ours,na:'Target away from that spot',nb:'Target near that spot',diff:r=>'−'+((r.b-r.a)*100).toFixed(1),
+  rowH:100,rows:[{label:'GazeFollow',sub:'retrained ViT-B/14',a:0.923177,b:0.966568},{label:'GOO-Real',sub:'retrained ViT-B/14',a:0.823278,b:0.944813},{label:'GOO-Real',sub:'retrained ViT-L/14',a:0.781769,b:0.948373},{label:'GOO-Real',sub:'CLIP ViT-B/16',a:0.685439,b:0.901584}]});
+$('salshare').innerHTML=hgroup({w:640,labelW:170,max:60,fmt:v=>v.toFixed(1)+'%',barH:40,groupGap:22,
+  groups:[{label:'GazeFollow',sub:'1,445 / 4,782',items:[{v:30.2,c:C.ref}]},{label:'GOO-Real',sub:'950 / 2,146',items:[{v:44.3,c:C.alt}]}]});
+
+/* ---------- Slide 16 ---------- */
+(function(){
+  const W=800,H=300; let s=`<defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" fill="${C.ink3}"/></marker></defs>`;
+  const a=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${C.ink3}" stroke-width="2" marker-end="url(#ah2)"/>`;
+  s+=`<rect x="0" y="95" width="170" height="110" rx="8" fill="${C.frozen}" stroke="#c6cad2" stroke-width="1.5"/>`+T(18,140,'ViT features',{fs:20,c:C.ink,w:650})+T(18,168,'computed once',{fs:17});
+  s+=a(174,135,246,62); s+=a(174,165,246,238);
+  s+=`<rect x="250" y="20" width="250" height="90" rx="8" fill="#fff" stroke="${C.ours}" stroke-width="2.5"/>`+T(268,56,'Decoder, prompt b',{fs:20,c:C.ink,w:650})+T(268,84,'→ z(I, b)',{fs:18});
+  s+=`<rect x="250" y="190" width="250" height="90" rx="8" fill="#fff" stroke="#c6cad2" stroke-width="1.5" stroke-dasharray="6 4"/>`+T(268,226,'Decoder, empty prompt',{fs:20,c:C.ink,w:650})+T(268,254,'→ z(I, ∅), no prompt',{fs:18});
+  s+=a(504,65,586,135); s+=a(504,235,586,165);
+  s+=`<rect x="590" y="100" width="210" height="100" rx="8" fill="${C.oursSoft||'#edf4fd'}" stroke="${C.ours}" stroke-width="2.5"/>`+T(608,140,'Contrast',{fs:20,c:C.ink,w:650})+T(608,168,'z_b + γ(z_b − z_∅)',{fs:18});
+  $('pcddiag').innerHTML=svg(W,H,s);
+})();
+$('gamma').innerHTML=lineChart({w:860,h:560,mr:160,noEndVal:true,
+  x:{min:-0.2,max:2.5,ticks:[0,0.5,1,1.5,2,2.5],label:'γ'},
+  y:{min:0.80,max:0.92,ticks:[0.80,0.82,0.84,0.86,0.88,0.90,0.92],fmt:v=>v.toFixed(2),vfmt:f4},
+  refsX:[{v:1.5,label:'γ = 1.5'}],refsY:[{v:0.901,label:'published ViT-B, 0.901'}],
+  series:[
+    {name:'All targets',c:C.ours,pts:[[-0.2,0.8846],[0,0.8910],[0.15,0.8945],[0.3,0.8972],[0.5,0.8997],[0.75,0.9018],[1,0.9029],[1.5,0.9035],[2,0.9028],[2.5,0.9015]]},
+    {name:'Targets away',c:C.alt,pts:[[-0.2,0.8112],[0,0.8233],[0.15,0.8302],[0.3,0.8357],[0.5,0.8415],[0.75,0.8469],[1,0.8508],[1.5,0.8559],[2,0.8588],[2.5,0.8604]]}]});
+
+/* ---------- Slide 17 ---------- */
+$('pcdlat').innerHTML=hgroup({w:700,labelW:150,max:100,fmt:v=>v.toFixed(2),barH:28,gap:5,groupGap:26,
+  groups:[
+    {label:'ViT-B/14',items:[{v:21.59,c:C.ref,name:'baseline'},{v:23.49,c:C.ours,name:'PCD',tail:'+8.8%'},{v:42.54,c:C.alt,name:'Flip-TTA',tail:'+97%'}]},
+    {label:'ViT-L/14',items:[{v:46.42,c:C.ref,name:'baseline'},{v:48.45,c:C.ours,name:'PCD',tail:'+4.4%'},{v:91.88,c:C.alt,name:'Flip-TTA',tail:'+98%'}]}]})
+  +`<div class="lg" style="margin-top:12px"><span><i style="background:${C.ref}"></i>Baseline</span><span><i style="background:${C.ours}"></i>PCD</span><span><i style="background:${C.alt}"></i>Flip-TTA</span></div>`;
+
+/* ---------- Slide 18 ---------- */
+$('errdet').innerHTML=dumbbell({w:1020,labelW:300,min:0.6,max:0.9,ticks:[0.6,0.7,0.8,0.9],fmt:v=>v.toFixed(1),fmt4:f4,
+  ca:C.ref,cb:C.ours,na:'Peak value 1 − max p',nb:'Spread u_var',diff:r=>'+'+((r.b-r.a)*100).toFixed(1),
+  rowH:100,rows:[{label:'GazeFollow',sub:'627 errors / 4,782',a:0.7478,b:0.8309},{label:'ChildPlay',sub:'3,297 / 21,390 in-frame',a:0.7873,b:0.8123},{label:'VAT',sub:'in-frame heads',a:0.7042,b:0.7819},{label:'GOO-Real',sub:'2,146 frames',a:0.6549,b:0.6913}]});
+
+/* ---------- Slide 19: UWTF diagram ---------- */
+(function(){
+  const W=880,H=340,n=11,cw=66,gap=8,x0=10; let s='';
+  for(let i=0;i<n;i++){const k=i-5,x=x0+i*(cw+gap),cur=k===0;
+    s+=`<rect x="${x}" y="130" width="${cw}" height="${cw}" rx="6" fill="${cur?C.ours:'#fff'}" stroke="${cur?C.ours:'#c6cad2'}" stroke-width="2"/>`;
+    s+=T(x+cw/2,214,k===0?'t':(k>0?'t+'+k:'t−'+(-k)),{a:'middle',fs:16,c:cur?C.ink:C.ink3});}
+  const bx=i=>x0+i*(cw+gap);
+  s+=`<path d="M${bx(0)},112 v-12 H${bx(5)+cw} v12" fill="none" stroke="${C.c3}" stroke-width="3"/>`+T(bx(0),88,'Causal: past frames up to t',{fs:18,c:C.ink});
+  s+=`<path d="M${bx(3)},206 v0" />`;
+  s+=`<path d="M${bx(3)},236 v12 H${bx(7)+cw} v-12" fill="none" stroke="${C.ours}" stroke-width="3"/>`+T(bx(3),276,'Window, W = 5: t−2 … t+2',{fs:18,c:C.ink});
+  s+=T(x0,318,'Each frame in the window is weighted by exp(−β · u_var).',{fs:17,c:C.ink3});
+  $('uwtfdiag').innerHTML=svg(W,H,s);
+})();
+
+/* ---------- Slide 20 ---------- */
+$('jit').innerHTML=hgroup({w:820,labelW:150,max:0.03,fmt:f4,barH:26,gap:5,groupGap:22,rightW:90,
+  groups:[
+    {label:'ChildPlay',items:[{v:0.0260,c:C.ref,name:'raw'},{v:0.0132,c:C.c3,name:'causal'},{v:0.0085,c:C.ours,name:'window'}],right:'−67.2%'},
+    {label:'VAT',items:[{v:0.0193,c:C.ref,name:'raw'},{v:0.0101,c:C.ours,name:'window'}],right:'−47.5%'}]});
+$('flip').innerHTML=hgroup({w:820,labelW:150,max:3,fmt:v=>v.toFixed(2)+'%',barH:26,gap:5,groupGap:22,rightW:90,
+  groups:[
+    {label:'ChildPlay',items:[{v:0.45,c:C.ref,name:'raw'},{v:0.09,c:C.ours,name:'window'}],right:'−79.8%'},
+    {label:'VAT',items:[{v:2.45,c:C.ref,name:'raw'},{v:1.18,c:C.ours,name:'window'}],right:'−51.9%'}]});
+
+/* ---------- Navigation ---------- */
+const slides=[...document.querySelectorAll('.slide')], N=slides.length;
+slides.forEach((s,i)=>{const f=document.createElement('div');f.className='foot';f.innerHTML=`<span>Reproducing and Auditing Gaze-LLE · AI-441 Computer Vision</span><span class="num">${i+1} / ${N}</span>`;if(i>0)s.appendChild(f);});
+let cur=Math.min(N-1,Math.max(0,(parseInt(location.hash.slice(1))||1)-1));
+const notes=$('notes');
+function show(i){cur=Math.max(0,Math.min(N-1,i));slides.forEach((s,k)=>s.classList.toggle('on',k===cur));history.replaceState(null,'','#'+(cur+1));
+  const a=slides[cur].querySelector('aside.notes');notes.innerHTML=`<span class="t">${cur+1} / ${N}</span>`+(a?a.innerHTML:'');}
+function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);const st=$('stage');st.style.transform=`scale(${s})`;st.style.left=(innerWidth-1920*s)/2+'px';st.style.top=(innerHeight-1080*s)/2+'px';}
+addEventListener('resize',fit);
+addEventListener('keydown',e=>{
+  if(['ArrowRight','PageDown',' ','Enter'].includes(e.key)){e.preventDefault();show(cur+1);}
+  else if(['ArrowLeft','PageUp','Backspace'].includes(e.key)){e.preventDefault();show(cur-1);}
+  else if(e.key==='Home')show(0); else if(e.key==='End')show(N-1);
+  else if(e.key==='n'||e.key==='N')notes.classList.toggle('on');
+  else if(e.key==='f'||e.key==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}
+});
+fit();show(cur);
+</script>
+</body>
+</html>
