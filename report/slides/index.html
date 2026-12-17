@@ -414,14 +414,16 @@ aside.notes{display:none}
     <div class="col" style="flex:1.45">
       <table class="t">
         <tr><th></th><th>AUC ↑</th><th>L2 ↓</th><th>AUC, targets away</th></tr>
-        <tr class="ours"><td>Retrained ViT-B/14</td><td>0.8910 → <b>0.9035</b></td><td>0.1850 → <b>0.1701</b></td><td>+3.26</td></tr>
-        <tr class="ours"><td>Retrained ViT-L/14</td><td>0.9055 → <b>0.9134</b></td><td>0.1645 → <b>0.1569</b></td><td>+3.11</td></tr>
-        <tr class="ours"><td>CLIP ViT-B/16</td><td>0.7900 → 0.8066</td><td>0.2597 → 0.2471</td><td>+3.92</td></tr>
-        <tr><td>Official ViT-B/14 (control)</td><td>0.8970 → 0.8945</td><td>0.1732 → 0.1804</td><td>−0.28</td></tr>
+        <tr class="ours"><td>Retrained ViT-B/14, PCD</td><td>0.8910 → <b>0.9035</b></td><td>0.1850 → <b>0.1701</b></td><td>+3.26</td></tr>
+        <tr class="ours"><td>Retrained ViT-L/14, PCD</td><td>0.9055 → <b>0.9134</b></td><td>0.1645 → <b>0.1569</b></td><td>+3.11</td></tr>
+        <tr class="ours"><td>CLIP ViT-B/16, PCD</td><td>0.7900 → 0.8066</td><td>0.2597 → 0.2471</td><td>+3.92</td></tr>
+        <tr><td>Retrained ViT-B/14, Flip-TTA</td><td>0.8910 → 0.8947</td><td>0.1850 → 0.1816</td><td class="m">–</td></tr>
+        <tr><td>Retrained ViT-L/14, Flip-TTA</td><td>0.9055 → 0.9070</td><td>0.1645 → 0.1655</td><td class="m">–</td></tr>
+        <tr><td>Official ViT-B/14, PCD (control)</td><td>0.8970 → 0.8945</td><td>0.1732 → 0.1804</td><td>−0.28</td></tr>
         <tr><td class="m">Published Table 5, ViT-B / ViT-L</td><td class="m">0.901 / 0.898</td><td class="m">0.174 / 0.175</td><td class="m">–</td></tr>
       </table>
       <p class="txt" style="margin-top:22px">On the official weights, the no-head-box prediction is already within 0.25 of the target in 77.9% of frames. Subtracting it removes part of the correct answer, so PCD does not help there.</p>
-      <p class="note">Separately, averaging the heatmap in a small radius (r = 5) around the peak instead of taking the single argmax: GazeFollow ViT-B Avg L2 0.1127 → 0.1092, Min L2 0.0514 → 0.0495.</p>
+      <p class="note">Flip-TTA: run the model again on the mirrored image and average the two heatmaps. Separately, averaging the heatmap in a small radius (r = 5) around the peak instead of taking the single argmax: GazeFollow ViT-B Avg L2 0.1127 → 0.1092, Min L2 0.0514 → 0.0495.</p>
     </div>
     <div class="col" style="flex:1">
       <div class="h3">Latency at N = 1 <span>· RTX 3070, bf16, ms ↓</span></div>
